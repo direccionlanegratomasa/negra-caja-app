@@ -1180,14 +1180,14 @@ function renderHistorialGate(app){
     <div class="card">
       <div class="card-head"><span class="card-num">i</span>Acceso restringido</div>
       <div class="card-body">
-        <div class="notice" style="margin:0 0 12px">El historial de cierres solo puede verlo Jose, Jorge o Laura. Selecciona tu nombre e introduce la contraseña para continuar.</div>
+        <div class="notice" style="margin:0 0 12px">El historial de cierres solo puede verlo Jose, Jorge o Laura. Selecciona tu nombre y escribe la contraseña del panel de socios (Jorge: tu código personal).</div>
         <div class="field">
           <label>¿Quién eres?</label>
           <select id="gate-select">${selectOptions(HISTORIAL_AUTORIZADOS, '', 'Selecciona tu nombre')}</select>
         </div>
         <div class="field" style="margin-bottom:0">
           <label>Contraseña</label>
-          <input type="password" id="gate-pass" inputmode="numeric" placeholder="Contraseña de acceso">
+          <input type="password" id="gate-pass" placeholder="Contraseña del panel de socios" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false">
         </div>
         <button class="btn-print" id="gate-btn" type="button" style="margin-top:12px">Ver historial</button>
       </div>
