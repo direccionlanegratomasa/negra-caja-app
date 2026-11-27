@@ -321,103 +321,42 @@ body.kb-open .app{ padding-bottom:16px; }
 const STORAGE_PREFIX_CIERRE = 'cierre_';
 const STORAGE_PREFIX_FOTO = 'cierrefoto_';
 
-const GH_OWNER = 'direccionlanegratomasa';
-const GH_REPO = 'negra-caja';
-const GH_API = 'https://api.github.com';
+// Todo se guarda y se lee a través del servicio (Apps Script «Ventas La Negra Tomasa»).
+// Esta página NO lleva ninguna clave de GitHub: la clave se queda en el servicio.
+const URL_SERVICIO = 'https://script.google.com/macros/s/AKfycbywMYu2_J6dUi_MiZAaruB3WB_lXxfnpD1hD5pFZezFcTP8RW66tNQUQgefVGL_8uGTgw/exec';
 const GH_DIR = 'cierres';
-const GH_EMPLEADOS_PATH = 'config/empleados.json';
 
-// Token maestro, ofuscado (XOR + base64) para que el escaneo de secretos de
-// GitHub no lo detecte al publicar. Nunca se muestra ni se guarda en el
-// dispositivo de ningún empleado: cada persona solo ve su nombre y su código.
-const GH_TOKEN_OBF = 'KQwTGhQ2MB0ABz4DAXFwA1o0eyRXEwg+WBkrRjhcclp3DB9dFAtTJwJmPik2CzF+aWRaJFYcJSQDAikFDTgWFSZnU35lKRg+HAMJShBhXVg2QTF7amRhZxwjGQcV';
-const GH_TOKEN_KEY = 'NegraTomasa2026Sol';
-function deobfuscate(obfB64, key){
-  const raw = atob(obfB64);
-  let out = '';
-  for(let i=0;i<raw.length;i++){
-    out += String.fromCharCode(raw.charCodeAt(i) ^ key.charCodeAt(i % key.length));
-  }
-  return out;
-}
-const GH_TOKEN = deobfuscate(GH_TOKEN_OBF, GH_TOKEN_KEY);
-
-const SESSION_STORAGE_KEY = 'ngt_session_v1';
+const SESSION_STORAGE_KEY = 'ngt_caja_sesion_v2';
 function getSession(){
-  try{ return JSON.parse(localStorage.getItem(SESSION_STORAGE_KEY) || 'null'); }
+  try{ const s = JSON.parse(localStorage.getItem(SESSION_STORAGE_KEY) || 'null'); return s && s.nombre && s.token ? s : null; }
   catch(e){ return null; }
 }
 function setSession(s){ localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(s)); }
-function clearSession(){ localStorage.removeItem(SESSION_STORAGE_KEY); }
+function clearSession(){ localStorage.removeItem(SESSION_STORAGE_KEY); try{ localStorage.removeItem('ngt_session_v1'); }catch(e){} }
 
-function ghB64Encode(str){
-  return btoa(unescape(encodeURIComponent(str)));
+// Llama al servicio. Lanza un Error con .codigo ('SESION', 'SESION_HIST', 'BLOQUEO'...) si responde con error.
+async function pedir(accion, datos){
+  const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const t = ctl ? setTimeout(()=> ctl.abort(), 60000) : null;
+  try{
+    const cuerpo = Object.assign({ accion }, datos || {});
+    const res = await fetch(URL_SERVICIO, { method:'POST', redirect:'follow', headers:{ 'Content-Type':'text/plain;charset=utf-8' }, body: JSON.stringify(cuerpo), signal: ctl ? ctl.signal : undefined });
+    let j; try{ j = JSON.parse(await res.text()); }catch(e){ throw new Error('El servicio no ha respondido como se esperaba. Inténtalo de nuevo.'); }
+    if(!j.ok){ const e = new Error(j.error || 'No se ha podido completar.'); e.codigo = j.codigo || ''; throw e; }
+    return j;
+  }catch(e){
+    if(e && e.name === 'AbortError') throw new Error('El servicio tarda demasiado. Comprueba la conexión e inténtalo de nuevo.');
+    if(e instanceof TypeError){ const x = new Error('No hay conexión con el servicio. Comprueba internet e inténtalo de nuevo.'); x.red = true; throw x; }
+    throw e;
+  }finally{ if(t) clearTimeout(t); }
 }
-function ghB64Decode(str){
-  return decodeURIComponent(escape(atob(str.replace(/\n/g,''))));
-}
-
-async function ghFetch(path, options={}){
-  const url = `${GH_API}/repos/${GH_OWNER}/${GH_REPO}/contents/${path}`;
-  const res = await fetch(url, {
-    ...options,
-    headers: {
-      'Authorization': `Bearer ${GH_TOKEN}`,
-      'Accept': 'application/vnd.github+json',
-      'X-GitHub-Api-Version': '2022-11-28',
-      ...(options.headers||{})
-    }
-  });
-  return res;
-}
-
-async function ghGetFile(path){
-  const res = await ghFetch(path);
-  if(res.status === 404) return null;
-  if(!res.ok) throw new Error(`GitHub: no se pudo leer ${path} (${res.status})`);
-  const data = await res.json();
-  return { content: ghB64Decode(data.content), sha: data.sha };
-}
-
-async function ghPutFile(path, content, message){
-  let res = await ghFetch(path, {
-    method: 'PUT',
-    body: JSON.stringify({ message: message || `guardar ${path}`, content: ghB64Encode(content) })
-  });
-  if(res.status === 409 || res.status === 422){
-    // El archivo ya existe (por ejemplo, por un reintento, doble toque en Guardar,
-    // o al actualizar un archivo de configuración). GitHub puede responder 409 o 422
-    // según el caso — en ambos, recuperamos el sha actual y reintentamos como actualización.
-    try{
-      const existing = await ghGetFile(path);
-      if(existing){
-        res = await ghFetch(path, {
-          method: 'PUT',
-          body: JSON.stringify({ message: message || `actualizar ${path}`, content: ghB64Encode(content), sha: existing.sha })
-        });
-      }
-    }catch(e){}
+// Acciones del historial: si la sesión del historial ha caducado, vuelve a pedir la contraseña.
+async function pedirHist(accion, datos){
+  try{ return await pedir(accion, Object.assign({ token: state.histToken }, datos || {})); }
+  catch(e){
+    if(e.codigo === 'SESION_HIST'){ state.historialUnlocked = false; state.historialUser = ''; state.histToken = ''; state.historial = []; render(); }
+    throw e;
   }
-  if(!res.ok){
-    const errBody = await res.text().catch(()=>String(res.status));
-    throw new Error(`GitHub: no se pudo guardar ${path} (${res.status}) ${errBody}`);
-  }
-  return res.json();
-}
-
-async function ghDeleteFile(path, sha){
-  const res = await ghFetch(path, {
-    method: 'DELETE',
-    body: JSON.stringify({ message: `borrar ${path}`, sha })
-  });
-  if(!res.ok) throw new Error(`GitHub: no se pudo borrar ${path} (${res.status})`);
-}
-
-async function ghListDir(dir){
-  const res = await ghFetch(dir);
-  if(res.status === 404) return [];
-  if(!res.ok) throw new Error(`GitHub: no se pudo listar ${dir} (${res.status})`);
-  return res.json();
 }
 
 // La lista de empleados ahora vive en config/empleados.json dentro del repositorio
@@ -427,7 +366,6 @@ const RETIRO_PERSONAS = ['Jorge','Ruth','Carlos','Jose','Maxi'];
 const TURNOS = ['Mañana','Tarde','Noche','Turno completo'];
 const SINO = ['Sí','No'];
 const HISTORIAL_AUTORIZADOS = ['Jose','Jorge','Laura'];
-const HISTORIAL_PASSWORD = '656800';
 
 const BILLETES = [500,200,100,50,20,10,5];
 const MONEDAS = [2,1,0.5,0.2,0.1,0.05,0.02,0.01];
@@ -460,6 +398,8 @@ let state = {
   selectedPaths: new Set(),
   setupMessage: null,
   empleados: [],
+  empleadosAdmin: [],
+  histToken: '',
   showEmpleadosPanel: false
 };
 
@@ -507,76 +447,74 @@ function calc(form){
 }
 
 async function loadHistorial(){
+  if(!state.histToken){ state.historial = []; return; }
   try{
-    const items = await ghListDir(GH_DIR);
-    const jsonFiles = items.filter(it => it.type === 'file' && it.name.endsWith('.json'));
-    const results = await Promise.all(jsonFiles.map(async f=>{
-      try{
-        const file = await ghGetFile(f.path);
-        if(file) return { ...JSON.parse(file.content), __ghPath: f.path, __ghSha: f.sha };
-      }catch(e){}
-      return null;
-    }));
-    const entries = results.filter(Boolean);
-    entries.sort((a,b)=> (b.savedAt||0) - (a.savedAt||0));
-    state.historial = entries;
-  }catch(e){ state.historial = []; }
+    const j = await pedirHist('cajaHistorial');
+    state.historial = j.cierres || [];
+    if(j.faltan) showToast(`No se pudieron leer ${j.faltan} cierres`);
+  }catch(e){
+    state.historial = [];
+    if(e.codigo !== 'SESION_HIST') showNotice('No se pudo cargar el historial', e.message || String(e));
+  }
 }
 
 async function ensureEntryPhotos(e){
   if(e.__photosLoaded) return e;
-  try{
-    if(e.fotoKey && !e.fotoDataUrl){
-      try{
-        const file = await ghGetFile(e.fotoKey);
-        if(file) e.fotoDataUrl = file.content;
-      }catch(err){}
-    }
-    if(e.gastos && e.gastos.length){
-      for(const g of e.gastos){
-        if(g.fotoKey && !g.foto){
-          try{
-            const file = await ghGetFile(g.fotoKey);
-            if(file) g.foto = file.content;
-          }catch(err){}
-        }
-      }
-    }
-  }catch(err){}
-  e.__photosLoaded = true;
+  let todo = true;
+  const leer = async (ruta)=>{ try{ const j = await pedirHist('cajaFotoLeer', { ruta }); return j.dataUrl || ''; }catch(err){ todo = false; return ''; } };
+  if(e.fotoKey && !e.fotoDataUrl) e.fotoDataUrl = await leer(e.fotoKey);
+  for(const g of (e.gastos || [])){
+    if(g.fotoKey && !g.foto) g.foto = await leer(g.fotoKey);
+  }
+  if(todo) e.__photosLoaded = true;
   return e;
 }
 
+// Teléfonos que ya estaban identificados con la versión anterior: se identifican solos una vez.
+async function migrarSesionAntigua(){
+  let v = null;
+  try{ v = JSON.parse(localStorage.getItem('ngt_session_v1') || 'null'); }catch(e){}
+  if(!v || !v.nombre || !v.codigo) return null;
+  try{
+    const j = await pedir('cajaLogin', { nombre: v.nombre, codigo: String(v.codigo) });
+    setSession({ nombre: j.nombre, token: j.token, expira: j.expira });
+    try{ localStorage.removeItem('ngt_session_v1'); }catch(e){}
+    return getSession();
+  }catch(e){
+    if(!e.red) try{ localStorage.removeItem('ngt_session_v1'); }catch(x){}
+    return null;
+  }
+}
+
 async function init(){
-  const session = getSession();
-  if(!session || !session.nombre || !session.codigo){
+  let session = getSession();
+  if(!session) session = await migrarSesionAntigua();
+  if(!session){
     await renderSetupGate();
     return;
   }
   try{
-    const empleados = await fetchEmpleados();
-    const valido = empleados.some(e => e.nombre === session.nombre && String(e.codigo) === String(session.codigo));
-    if(!valido){
+    const j = await pedir('cajaSesion', { token: session.token });
+    state.empleados = (j.nombres || []).map(nombre => ({ nombre }));
+  }catch(err){
+    if(err.codigo === 'SESION'){
       clearSession();
-      await renderSetupGate('Tu código de acceso ya no es válido — puede que se haya dado de baja. Pide un código nuevo al encargado.');
+      await renderSetupGate(err.message);
       return;
     }
-    state.empleados = empleados;
-  }catch(err){
-    // Si falla la comprobación por red, dejamos entrar con lo que ya se validó antes
+    // Si falla por red, dejamos entrar con la sesión ya validada antes
     // en vez de bloquear al empleado por un problema de conexión puntual.
+    if(!state.empleados.length) state.empleados = [{ nombre: session.nombre }];
   }
   if(!state.form.empleado) state.form.empleado = session.nombre;
-  await loadHistorial();
   state.loading = false;
   render();
   setupKeyboardHandling();
 }
 
-async function fetchEmpleados(){
-  const file = await ghGetFile(GH_EMPLEADOS_PATH);
-  if(!file) return [];
-  try{ return JSON.parse(file.content); }catch(e){ return []; }
+async function fetchNombres(){
+  const j = await pedir('cajaNombres');
+  return j.nombres || [];
 }
 
 async function renderSetupGate(msg){
@@ -610,9 +548,9 @@ async function renderSetupGate(msg){
       </div>
     </div>
   `;
-  let empleados = [];
+  let nombres = [];
   try{
-    empleados = await fetchEmpleados();
+    nombres = await fetchNombres();
   }catch(err){
     const loadingEl = byId('setup-loading');
     if(loadingEl) loadingEl.textContent = 'No se pudo cargar la lista de empleados. Revisa tu conexión e inténtalo de nuevo.';
@@ -621,22 +559,26 @@ async function renderSetupGate(msg){
   const loadingEl = byId('setup-loading');
   if(loadingEl) loadingEl.style.display = 'none';
   byId('setup-form').style.display = 'block';
-  byId('setup-nombre').innerHTML = selectOptions(empleados.map(e=>e.nombre), '', 'Selecciona tu nombre');
+  byId('setup-nombre').innerHTML = selectOptions(nombres, '', 'Selecciona tu nombre');
 
   byId('setup-btn').onclick = async ()=>{
     const nombre = byId('setup-nombre').value;
     const codigo = byId('setup-codigo').value.trim();
     if(!nombre){ showNotice('Falta información', 'Selecciona tu nombre.'); return; }
     if(!codigo){ showNotice('Falta información', 'Escribe tu código personal.'); return; }
-    const match = empleados.find(e => e.nombre === nombre && String(e.codigo) === String(codigo));
-    if(!match){
-      renderSetupGate('Nombre o código incorrecto. Revisa con el encargado e inténtalo de nuevo.');
-      return;
-    }
     const btn = byId('setup-btn');
     btn.disabled = true;
     btn.textContent = 'Entrando...';
-    setSession({ nombre, codigo });
+    try{
+      const j = await pedir('cajaLogin', { nombre, codigo });
+      setSession({ nombre: j.nombre, token: j.token, expira: j.expira });
+      state.empleados = (j.nombres || []).map(n => ({ nombre: n }));
+    }catch(err){
+      btn.disabled = false;
+      btn.textContent = 'Continuar';
+      showNotice('No se pudo entrar', err.message || String(err));
+      return;
+    }
     init();
   };
 }
@@ -1090,10 +1032,12 @@ async function guardarCierreDefinitivo(f, c){
   });
 
   try{
+    const ses = getSession();
+    if(!ses) throw new Error('La sesión de este teléfono se ha cerrado. Vuelve a identificarte');
     for(const job of photoJobs){
-      await ghPutFile(job.path, job.dataUrl, `foto de cierre ${uniqueId}`);
+      await pedir('cajaFoto', { token: ses.token, ruta: job.path, dataUrl: job.dataUrl });
     }
-    await ghPutFile(`${GH_DIR}/${uniqueId}.json`, JSON.stringify(entry), `cierre ${uniqueId}`);
+    await pedir('cajaGuardar', { token: ses.token, id: uniqueId, entrada: entry });
     showToast('Cierre guardado correctamente');
     state.form = emptyForm();
     await loadHistorial();
@@ -1199,6 +1143,8 @@ function renderHistorial(app){
   byId('btn-hist-logout').onclick = ()=>{
     state.historialUnlocked = false;
     state.historialUser = '';
+    state.histToken = '';
+    state.historial = [];
     render();
   };
   byId('btn-reset-token').onclick = ()=>{
@@ -1211,11 +1157,17 @@ function renderHistorial(app){
         clearSession();
         state.historialUnlocked = false;
         state.historialUser = '';
+        state.histToken = '';
+        state.historial = [];
         renderSetupGate();
       }
     });
   };
-  byId('btn-gestionar-empleados').onclick = ()=>{
+  byId('btn-gestionar-empleados').onclick = async ()=>{
+    try{
+      const j = await pedirHist('cajaEmpleadosLeer');
+      state.empleadosAdmin = j.lista || [];
+    }catch(err){ showNotice('Error', err.message || String(err)); return; }
     state.showEmpleadosPanel = true;
     render();
   };
@@ -1242,14 +1194,25 @@ function renderHistorialGate(app){
     </div>
   `;
   app.appendChild(wrap);
-  const tryUnlock = ()=>{
+  const tryUnlock = async ()=>{
     const val = byId('gate-select').value;
     const pass = byId('gate-pass').value;
     if(!val){ showNotice('Falta información', 'Selecciona tu nombre para entrar al historial.'); return; }
-    if(pass !== HISTORIAL_PASSWORD){ showNotice('Acceso denegado', 'Contraseña incorrecta.'); return; }
-    state.historialUnlocked = true;
-    state.historialUser = val;
-    render();
+    if(!pass){ showNotice('Falta información', 'Escribe la contraseña.'); return; }
+    const btn = byId('gate-btn');
+    if(btn){ btn.disabled = true; btn.textContent = 'Comprobando...'; }
+    try{
+      const j = await pedir('cajaHistLogin', { nombre: val, clave: pass });
+      state.histToken = j.token;
+      state.historialUnlocked = true;
+      state.historialUser = val;
+      showToast('Cargando historial...');
+      await loadHistorial();
+      render();
+    }catch(err){
+      if(btn){ btn.disabled = false; btn.textContent = 'Ver historial'; }
+      showNotice('Acceso denegado', err.message || String(err));
+    }
   };
   byId('gate-btn').onclick = tryUnlock;
   byId('gate-pass').onkeydown = e=>{ if(e.key === 'Enter') tryUnlock(); };
@@ -1310,7 +1273,7 @@ function renderConfirmModal(app){
 function renderEmpleadosPanel(app){
   const overlay = document.createElement('div');
   overlay.className = 'modal-overlay';
-  const empleados = state.empleados || [];
+  const empleados = state.empleadosAdmin || [];
   overlay.innerHTML = `
     <div class="modal">
       <div class="card">
@@ -1378,8 +1341,9 @@ function renderEmpleadosPanel(app){
 
 async function guardarEmpleados(nuevaLista, avisoExito){
   try{
-    await ghPutFile(GH_EMPLEADOS_PATH, JSON.stringify(nuevaLista, null, 2), 'Actualizar lista de empleados');
-    state.empleados = nuevaLista;
+    const j = await pedirHist('cajaEmpleadosGuardar', { lista: nuevaLista });
+    state.empleadosAdmin = j.lista || nuevaLista;
+    state.empleados = state.empleadosAdmin.map(e => ({ nombre: e.nombre }));
     state.showEmpleadosPanel = false;
     render();
     if(avisoExito) showNotice('Empleado añadido', avisoExito);
@@ -1620,12 +1584,19 @@ function borrarTodoHistorial(){
   });
 }
 
+function rutasDeCierre(e){
+  const r = [];
+  if(e.__ghPath) r.push(e.__ghPath);
+  if(e.fotoKey) r.push(e.fotoKey);
+  (e.gastos || []).forEach(g=>{ if(g.fotoKey) r.push(g.fotoKey); });
+  return r;
+}
+
 async function ejecutarBorradoHistorial(){
   try{
-    const items = await ghListDir(GH_DIR);
-    for(const it of items){
-      if(it.type !== 'file') continue;
-      try{ await ghDeleteFile(it.path, it.sha); }catch(e){}
+    const rutas = [].concat(...state.historial.map(rutasDeCierre));
+    for(let i=0; i<rutas.length; i+=40){
+      await pedirHist('cajaBorrar', { rutas: rutas.slice(i, i+40) });
     }
     await loadHistorial();
     showToast('Historial borrado');
@@ -1650,26 +1621,9 @@ function borrarSeleccionados(){
 
 async function ejecutarBorradoSeleccionados(entries){
   try{
-    const items = await ghListDir(GH_DIR);
-    const shaByPath = {};
-    items.forEach(it=>{ shaByPath[it.path] = it.sha; });
-
-    for(const e of entries){
-      const jsonPath = e.__ghPath;
-      const jsonSha = shaByPath[jsonPath] || e.__ghSha;
-      if(jsonPath && jsonSha){
-        try{ await ghDeleteFile(jsonPath, jsonSha); }catch(err){}
-      }
-      if(e.fotoKey && shaByPath[e.fotoKey]){
-        try{ await ghDeleteFile(e.fotoKey, shaByPath[e.fotoKey]); }catch(err){}
-      }
-      if(e.gastos){
-        for(const g of e.gastos){
-          if(g.fotoKey && shaByPath[g.fotoKey]){
-            try{ await ghDeleteFile(g.fotoKey, shaByPath[g.fotoKey]); }catch(err){}
-          }
-        }
-      }
+    const rutas = [].concat(...entries.map(rutasDeCierre));
+    for(let i=0; i<rutas.length; i+=40){
+      await pedirHist('cajaBorrar', { rutas: rutas.slice(i, i+40) });
     }
     state.selectMode = false;
     state.selectedPaths = new Set();
