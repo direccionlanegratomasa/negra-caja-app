@@ -508,6 +508,31 @@ function entradasPorProveedor(a){
     .sort(function(x, y){ return (y.c - x.c) || (y.u - x.u) || cmpTexto(x.n, y.n); });
   return { total: tot, lista: lista };
 }
+/* Cortesías de músicos: CORTESIA MUSICO = tickets entregados a los músicos para canjear por bebida;
+   CONSUMICION MUSICO = lo que canjearon de verdad. Van a 0 € y no suman en ventas. Otros productos de la categoría, aparte.
+   2025 no se tiene en cuenta (decisión de Jorge, 29/11/2026): no se compara con el año anterior. */
+var MUS_ENTREGA = { 'CORTESIA MUSICO': 1 }, MUS_CANJE = { 'CONSUMICION MUSICO': 1 };
+function cortesiasMusicos(m, fechas){
+  var r = { e: 0, c: 0, otros: {}, dias: [], noches: 0 };
+  (fechas || []).forEach(function(f){
+    var d = m.dias[f]; if (!d) return;
+    var e = 0, c = 0;
+    d.filas.forEach(function(x){
+      if (!x.mus) return;
+      var u = 0; for (var i = 0; i < x.u.length; i++) u += x.u[i];
+      if (MUS_ENTREGA[x.k]) e += u; else if (MUS_CANJE[x.k]) c += u;
+      else if (u){ var n = (m.clasif.productos[x.k] && m.clasif.productos[x.k].n) || x.n; r.otros[n] = (r.otros[n] || 0) + u; }
+    });
+    r.e += e; r.c += c; if (e || c) r.noches++;
+    r.dias.push({ f: f, e: e, c: c });
+  });
+  r.sin = Math.max(0, r.e - r.c);
+  r.pct = r.e > 0 ? r.c / r.e * 100 : null;
+  var w = [0, 1, 2, 3, 4, 5, 6].map(function(){ return { n: 0, e: 0, c: 0 }; });
+  r.dias.forEach(function(x){ if (!x.e && !x.c) return; var o = w[diaSemana(x.f)]; o.n++; o.e += x.e; o.c += x.c; });
+  r.semana = w.map(function(o, i){ return { dia: DIAS_L[i], corto: DIAS_C[i], n: o.n, e: o.n ? o.e / o.n : 0, c: o.n ? o.c / o.n : 0, pct: o.e ? o.c / o.e * 100 : null }; });
+  return r;
+}
 function listaMusicos(a){ return ordenar(Object.keys(a.musicos.prods).map(function(k){ return a.musicos.prods[k]; }), 'u'); }
 function proveedoresConocidos(m){
   var out = []; Object.keys(m.clasif.productos).forEach(function(k){ var p = m.clasif.productos[k]; if (p.c === CFG.entradas && p.v && out.indexOf(p.v) < 0) out.push(p.v); });
@@ -755,6 +780,8 @@ function lectura(m, a, comp, p, nombres){
     var mejor = s.reduce(function(b, x){ return x.c > b.c ? x : b; }, s[0]);
     out.push('Mejor día: ' + fmtFechaLarga(mejor.fecha) + ' (' + fmtEur(mejor.c) + '). Media diaria: ' + fmtEur(Math.round(a.c / s.length)) + '.');
   }
+  var cm = cortesiasMusicos(m, a.fechas);
+  if (cm.e > 0) out.push('Músicos: se entregaron ' + fmtNum(cm.e) + ' cortesías y se canjearon ' + fmtNum(cm.c) + ' (' + fmtPct(cm.pct) + ')' + (cm.c > cm.e ? '; hay más consumiciones que cortesías entregadas: revisar.' : '; quedaron ' + fmtNum(cm.sin) + ' sin canjear.'));
   var sc = a.cats[CFG.sinClasificar];
   if (sc && (sc.u || sc.c)) out.push('Hay ' + fmtNum(sc.u) + ' uds. (' + fmtEur(sc.c) + ') de productos sin clasificar: conviene revisar la clasificación.');
   return out;
@@ -865,7 +892,7 @@ return {
   esIso: esIso, rango: rango, fmtFecha: fmtFecha, fmtFechaLarga: fmtFechaLarga, fmtDiaMes: fmtDiaMes, nombreMes: nombreMes, etiquetaSemana: etiquetaSemana,
   MESES: MESES, MESES_C: MESES_C, DIAS_C: DIAS_C, DIAS_L: DIAS_L,
   normalizarClasif: normalizarClasif, crearModelo: crearModelo, catDe: catDe, subDe: subDe,
-  agregar: agregar, ordenar: ordenar, ranking: ranking, lista: lista, entradasPorProveedor: entradasPorProveedor, listaMusicos: listaMusicos, proveedoresConocidos: proveedoresConocidos,
+  agregar: agregar, ordenar: ordenar, ranking: ranking, lista: lista, entradasPorProveedor: entradasPorProveedor, listaMusicos: listaMusicos, cortesiasMusicos: cortesiasMusicos, proveedoresConocidos: proveedoresConocidos,
   ultimaFecha: ultimaFecha, primeraFecha: primeraFecha, cargados: cargados, resolverPeriodo: resolverPeriodo, periodoComparable: periodoComparable, mesesAnual: mesesAnual, agregarEquivalente: agregarEquivalente, igualCalendario: igualCalendario, textoEquivalentes: textoEquivalentes,
   serieDiaria: serieDiaria, mediaPorDiaSemana: mediaPorDiaSemana,
   historialPrecio: historialPrecio, perdidaHistorica: perdidaHistorica, baseProducto: baseProducto, productoPorDiaSemana: productoPorDiaSemana, simularLinea: simularLinea, simularConjunto: simularConjunto, tablaEscenarios: tablaEscenarios,
@@ -1104,17 +1131,35 @@ function bloqueTops(a){
   });
   return h + '</div></section>';
 }
-function bloqueMusicos(a){
-  var l = T.listaMusicos(a); if (!l.length || (!a.musicos.u && !a.musicos.c)) return '';
-  var mx = Math.max.apply(null, l.map(function(p){ return Math.max(0, p.u); })) || 1;
-  return '<section class="bloque aparte"><h2>Consumiciones de músicos</h2><p class="sub-txt">Se muestran aparte: no suman en las ventas ni en las unidades.</p>' +
-    '<p class="aparte-cifra"><b>' + T.fmtNum(a.musicos.u) + '</b> uds.' + (a.musicos.c ? ' · <b>' + T.fmtEur(a.musicos.c) + '</b>' : ' · 0,00\u00a0€') + '</p><ul class="filas cats">' +
-    l.map(function(p){
-      var cs = Object.keys(p.centros).filter(function(k){ return p.centros[k]; }).map(function(k){ return esc(k) + ' ' + T.fmtNum(p.centros[k]); }).join(' · ');
-      return '<li><span class="nom">' + esc(bonito(p.n)) + '</span><span class="eur">' + T.fmtNum(p.u) + ' uds.</span><span class="det"><span>' + cs + '</span><span>' + (p.c ? T.fmtEur(p.c) : '') + '</span></span>' +
-        '<div class="barra"><i style="width:' + Math.max(0, p.u) / mx * 100 + '%;background:#A39D87"></i></div></li>'; }).join('') + '</ul></section>';
+function bloqueMusicos(a, comp, per){
+  var m = S.m, r = T.cortesiasMusicos(m, a.fechas), otros = Object.keys(r.otros);
+  if (!r.e && !r.c && !otros.length) return '';
+  var rc = comp && comp.completo && !comp.interanual ? T.cortesiasMusicos(m, comp.fechas) : null, ra = rc && comp.fechasAct.length !== a.fechas.length ? T.cortesiasMusicos(m, comp.fechasAct) : r;
+  var vE = rc && rc.e ? T.pctVar(ra.e, rc.e) : null, vC = rc && rc.c ? T.pctVar(ra.c, rc.c) : null;
+  var h = '<section class="bloque aparte"><h2>Cortesías de músicos</h2><p class="sub-txt">La <b>cortesía</b> es el ticket que se entrega al músico para cambiarlo por una bebida; la <b>consumición</b> es lo que canjeó de verdad. Van a 0\u00a0€: no suman en las ventas ni en las unidades.</p>';
+  if (r.c > r.e) h += '<div class="aviso warn">Hay más consumiciones (' + T.fmtNum(r.c) + ') que cortesías entregadas (' + T.fmtNum(r.e) + '): conviene revisar cómo se marcan en caja.</div>';
+  // variación en gris: más o menos cortesías no es bueno ni malo por sí mismo
+  var cuando = per.sust === 'día' ? 'semana ant.' : 'periodo ant.';
+  var subK = function(n, v){ var t = []; if (r.noches > 1) t.push(T.fmtNum(Math.round(n / r.noches)) + ' por noche'); if (v !== null) t.push((v > 0 ? '+' : v < 0 ? '\u2212' : '') + T.fmtPct(Math.abs(v)) + ' vs ' + cuando); return t.join(' · '); };
+  h += '<div class="estadisticas">' +
+    kpiS('Cortesías entregadas', T.fmtNum(r.e), null, subK(r.e, vE), per) +
+    kpiS('Consumiciones canjeadas', T.fmtNum(r.c), null, subK(r.c, vC), per) +
+    kpiS('% canjeado', r.pct !== null ? T.fmtPct(r.pct) : '—', null, rc && rc.pct !== null ? T.fmtPct(rc.pct) + ' en ' + (per.sust === 'día' ? 'la semana ant.' : 'el periodo ant.') : '', per) +
+    kpiS('Sin canjear', T.fmtNum(r.sin), null, r.e ? 'tickets entregados que no se usaron' : '', per) + '</div>';
+  if (r.e > 0){
+    var pc = Math.min(100, r.c / r.e * 100);
+    h += '<div class="barra" style="height:14px;margin:6px 0 4px" role="img" aria-label="' + T.fmtPct(r.pct) + ' canjeado"><i style="width:' + pc + '%;background:#1B1A15"></i></div>' +
+      '<p class="nota" style="margin-top:0">■ canjeado · □ sin canjear</p>';
+  }
+  var sem = r.semana.filter(function(x){ return x.n > 0; });
+  if (r.noches > 6 && sem.length > 1){
+    h += '<h3 style="margin:14px 0 4px;font-size:16px">Media por noche según el día de la semana</h3><div style="overflow-x:auto"><table class="sim-tabla cdr-t"><thead><tr><th>Día</th><th style="text-align:right">Noches</th><th style="text-align:right">Dadas</th><th style="text-align:right">Canjeadas</th><th style="text-align:right">% canje</th></tr></thead><tbody>' +
+      sem.map(function(x){ return '<tr><td>' + esc(x.dia) + '</td><td style="text-align:right">' + x.n + '</td><td style="text-align:right">' + T.fmtNum(x.e, 1) + '</td><td style="text-align:right">' + T.fmtNum(x.c, 1) + '</td><td style="text-align:right">' + (x.pct !== null ? T.fmtPct(x.pct) : '—') + '</td></tr>'; }).join('') + '</tbody></table></div>';
+  }
+  if (comp && comp.interanual) h += '<p class="nota">Las cortesías no se comparan con el año anterior.</p>';
+  if (otros.length) h += '<p class="nota">Otros productos de músicos: ' + otros.map(function(n){ return esc(bonito(n)) + ' ' + T.fmtNum(r.otros[n]) + ' uds.'; }).join(' · ') + '.</p>';
+  return h + '</section>';
 }
-/* Vista anual: tabla mes a mes frente al mismo mes del año anterior. */
 function bloqueMesesAnual(per){
   var L = T.mesesAnual(S.m, per), ya = +per.desde.slice(0, 4) - 1;
   if (!L.some(function(x){ return x.conDatosAnt > 0; })) return '';                  // sin datos del año anterior: no hay nada que comparar
@@ -1135,7 +1180,7 @@ function vistaResumen(){
   if (!per.fechas.length) return h + '<div class="vacio"><b>No hay datos en este periodo</b>Elige otro periodo con ventas cargadas.</div>';
   var a = T.agregar(m, per.fechas), comp = T.periodoComparable(m, per), ac = comp && comp.completo ? T.agregar(m, comp.fechas) : null;
   return h + ticket(per, a, comp, ac) + (per.modo === 'anio' ? bloqueMesesAnual(per) : '') + '<div class="rejilla"><div>' + bloqueLectura(a, comp, per) + '</div>' +
-    '<div class="rejilla dos">' + bloqueCentros(a) + bloqueCategorias(a) + '</div>' + bloqueTops(a) + bloqueMusicos(a) + '</div>';
+    '<div class="rejilla dos">' + bloqueCentros(a) + bloqueCategorias(a) + '</div>' + bloqueTops(a) + bloqueMusicos(a, comp, per) + '</div>';
 }
 
 /* ============================== ENTRADAS ============================== */
@@ -2011,7 +2056,7 @@ function vistaDatos(){
     (ultimo && ultimo.archivo ? '<div><dt>Último archivo</dt><dd>' + esc(ultimo.archivo) + (ultimo.cargado ? '<br><small>Cargado el ' + T.fmtFecha(ultimo.cargado.slice(0, 10)) + '</small>' : '') + '</dd></div>' : '') +
     '</dl></section>';
   h += '<section class="bloque" style="margin-top:34px"><h2>Cómo se calculan las cifras</h2><ul class="notas">' +
-    '<li>Las ventas y unidades suman todos los centros de venta. Los <b>cupones no cuentan</b> en ninguna cifra, porque no tienen validez. Las <b>consumiciones de músicos</b> tampoco suman: se muestran aparte en el Resumen. Las <b>entradas</b> sí cuentan: aparecen en «Promociones / entradas», se detallan por proveedor en la pestaña Entradas y no entran en los rankings de producto.</li>' +
+    '<li>Las ventas y unidades suman todos los centros de venta. Los <b>cupones no cuentan</b> en ninguna cifra, porque no tienen validez. Las <b>cortesías de músicos</b> (tickets entregados) y sus <b>consumiciones</b> (lo canjeado) tampoco suman: se muestran aparte en el Resumen, con el % canjeado. Las <b>entradas</b> sí cuentan: aparecen en «Promociones / entradas», se detallan por proveedor en la pestaña Entradas y no entran en los rankings de producto.</li>' +
     '<li>Los rankings se ordenan por unidades y, a igualdad, por ventas y por nombre (o al revés si eliges «Ventas €»).</li>' +
     '<li>Las comparativas se hacen con el mismo día de la semana anterior (día), la semana anterior (semana) o el tramo inmediatamente anterior (rango); solo se muestran cuando el periodo anterior tiene todos sus días cargados. <b>El mes se compara con el mismo mes del año anterior, y el año con el año anterior</b> (si el año está en curso, hasta el mismo día) (mismas circunstancias: vacaciones, Navidad, temporada), en días equivalentes: el día 5 con el día 5, y solo los días que tienen datos en los dos años (se avisa de cuántos faltan). Si en el año anterior falta más de la mitad del mes, no se compara. Se añade la variación <b>a igualdad de calendario</b> (venta media de cada día de la semana de este año × los lunes, martes… que tuvo ese mes el año anterior) y, como referencia, el mes anterior.</li>' +
     '<li>Cada producto pertenece a una categoría según el mapa de clasificación; si cambia, las cifras históricas se recalculan solas.</li></ul></section>';
