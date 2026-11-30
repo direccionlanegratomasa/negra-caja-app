@@ -434,7 +434,7 @@ function ajustarPeriodo(){
 async function cargarInforme(){
   var I = S.inf; ajustarPeriodo(); I.r = null; I.cargando = true; S.msg = null; pintar();
   I.ant = null;
-  try { I.r = await pedir('asistenciaRango', { desde: I.desde, hasta: I.hasta }); }
+  try { I.r = ajustarPases(await pedir('asistenciaRango', { desde: I.desde, hasta: I.hasta })); }
   catch (e){ if (e.codigo === 'SESION'){ caducada(); } else S.msg = { texto: e.message }; }
   I.cargando = false; pintar();
   if (I.r && I.r.totales.registros) cargarAnterior(I.r);
@@ -497,6 +497,60 @@ function seccionGrupos(r){
   return h;
 }
 function durH(min){ min = Math.round(min || 0); return Math.floor(min / 60) + ' h ' + (min % 60 < 10 ? '0' : '') + (min % 60) + ' min'; }
+/* ---------- Pases: 2, 3 o 4 es normal y la actuación dura como mínimo 1 h 30 ---------- */
+var MIN_PASES = 2, MIN_ACTUACION = 90;
+function minNoche(h){ var p = String(h).split(':'), m = +p[0] * 60 + +p[1]; return m < 360 ? m + 1440 : m; }
+function tramosPases(txt){ var l = [], re = /(\d{1,2}:\d{2})\s*[-–—a]+\s*(\d{1,2}:\d{2})/g, m; while ((m = re.exec(String(txt || '')))) l.push([minNoche(m[1]), minNoche(m[2])]); return l; }
+function duracionSesion(x){ var t = tramosPases(x[9]); return t.length ? Math.max(0, t[t.length - 1][1] - t[0][0]) : null; }
+function ajustarPases(r){
+  var P = r && r.pases; if (!P || !P.sesiones || P.ajustado) return r;
+  P.ajustado = true; P.min = MIN_PASES;
+  var porG = {}; (P.porGrupo || []).forEach(function(x){ x.pocos = 0; x.cortas = 0; porG[x.g] = x; });
+  P.totales.cortas = 0;
+  P.sesiones.forEach(function(x){
+    var av = String(x[8] || '').replace(/[^.;]*\bsolo 2 pases\b[^.;]*[.;]?\s*/gi, '').trim(), d = duracionSesion(x), G = porG[x[2]];
+    if (x[7] && x[3] > 0 && x[3] < MIN_PASES && G) G.pocos++;
+    if (x[7] && d !== null && d < MIN_ACTUACION){ av = (av ? av + ' ' : '') + 'Actuación de ' + durH(d) + ' (mínimo ' + durH(MIN_ACTUACION) + '): incidencia.'; if (G) G.cortas++; P.totales.cortas++; }
+    x[8] = av;
+  });
+  return r;
+}
+function m1(n){ return (Math.round(n * 10) / 10).toString().replace('.', ','); }
+/* Promedio de actuación por día y por pase */
+function promediosPases(r){
+  var P = r.pases; if (!P || !P.sesiones || !P.sesiones.length) return null;
+  var dias = {}, orden = [], nums = [];
+  P.sesiones.forEach(function(x){
+    var f = x[0], D = dias[f]; if (!D){ D = dias[f] = { f: f, ses: 0, pases: 0, act: 0, nAct: 0, toca: 0, nToca: 0, cortas: 0 }; orden.push(f); }
+    var t = tramosPases(x[9]), d = duracionSesion(x);
+    D.ses++; D.pases += +x[3] || 0;
+    if (d !== null){ D.act += d; D.nAct++; if (x[7] && d < MIN_ACTUACION) D.cortas++; }
+    t.forEach(function(p, i){
+      var dur = Math.max(0, p[1] - p[0]); D.toca += dur; D.nToca++;
+      var N = nums[i] = nums[i] || { n: 0, dur: 0, nDesc: 0, desc: 0 }; N.n++; N.dur += dur;
+      if (i > 0){ N.nDesc++; N.desc += Math.max(0, p[0] - t[i - 1][1]); }
+    });
+  });
+  orden.sort();
+  var tot = { ses: 0, pases: 0, act: 0, nAct: 0, toca: 0, nToca: 0, cortas: 0 };
+  orden.forEach(function(f){ var D = dias[f]; Object.keys(tot).forEach(function(k){ tot[k] += D[k]; }); });
+  return { dias: orden.map(function(f){ return dias[f]; }), nums: nums, tot: tot };
+}
+function seccionPromedios(r){
+  var A = promediosPases(r); if (!A) return '';
+  var T = A.tot, med = function(a, n){ return n ? durH(a / n) : '–'; };
+  var h = '<section class="caja"><h2>Promedio de actuación por día y pase</h2>' +
+    '<div class="kpis"><div class="kpi"><b>' + med(T.act, T.nAct) + '</b><span>actuación media (del 1.er pase al final del último)</span></div>' +
+    '<div class="kpi"><b>' + med(T.toca, T.nToca) + '</b><span>duración media de cada pase</span></div>' +
+    '<div class="kpi"><b>' + (T.ses ? m1(T.pases / T.ses) : '–') + '</b><span>pases de media por actuación</span></div>' +
+    '<div class="kpi"><b>' + T.cortas + '</b><span>actuaciones de menos de ' + durH(MIN_ACTUACION) + ' (incidencia)</span></div></div>' +
+    '<div class="scroll"><table><thead><tr><th>Día</th><th class="n">Actuaciones</th><th class="n">Pases</th><th class="n">Pases de media</th><th class="n">Actuación media</th><th class="n">Pase medio</th><th class="n">Menos de 1 h 30</th></tr></thead><tbody>' +
+    A.dias.map(function(D){ return '<tr><td>' + esc(mayus(fechaCorta(D.f))) + '</td><td class="n">' + D.ses + '</td><td class="n">' + D.pases + '</td><td class="n">' + m1(D.pases / D.ses) + '</td><td class="n' + (D.nAct && D.act / D.nAct < MIN_ACTUACION ? ' tardio' : '') + '">' + med(D.act, D.nAct) + '</td><td class="n">' + med(D.toca, D.nToca) + '</td><td class="n' + (D.cortas ? ' tardio' : '') + '">' + D.cortas + '</td></tr>'; }).join('') +
+    '<tr class="fuerte"><td>Media del periodo</td><td class="n">' + T.ses + '</td><td class="n">' + T.pases + '</td><td class="n">' + (T.ses ? m1(T.pases / T.ses) : '–') + '</td><td class="n">' + med(T.act, T.nAct) + '</td><td class="n">' + med(T.toca, T.nToca) + '</td><td class="n">' + T.cortas + '</td></tr></tbody></table></div>';
+  if (A.nums.length) h += '<h3 style="margin:16px 0 6px">Por número de pase</h3><div class="scroll"><table><thead><tr><th>Pase</th><th class="n">Veces</th><th class="n">Duración media</th><th class="n">Descanso medio antes</th></tr></thead><tbody>' +
+    A.nums.map(function(N, i){ return N ? '<tr><td>Pase ' + (i + 1) + '</td><td class="n">' + N.n + '</td><td class="n">' + durH(N.dur / N.n) + '</td><td class="n">' + (N.nDesc ? durH(N.desc / N.nDesc) : '–') + '</td></tr>' : ''; }).join('') + '</tbody></table></div>';
+  return h + '<p class="suave" style="margin:10px 0 0">Actuación: del inicio del primer pase al final del último, sin contar la espera hasta marcar la salida. Mínimo ' + durH(MIN_ACTUACION) + '; si dura menos, cuenta como incidencia.</p></section><div class="espacio"></div>';
+}
 function seccionPases(r){
   var P = r.pases; if (!P) return '';
   if (r.hasta < P.desde) return '';
@@ -507,9 +561,9 @@ function seccionPases(r){
     '<div class="kpi"><b>' + t.pases + '</b><span>pases (' + (t.sesiones ? (Math.round(t.pases / t.sesiones * 10) / 10).toString().replace('.', ',') : 0) + ' de media)</span></div>' +
     '<div class="kpi"><b>' + esc(durH(t.trabajo)) + '</b><span>tocando en total</span></div>' +
     '<div class="kpi"><b>' + t.conAviso + '</b><span>sesiones con aviso</span></div></div>' +
-    '<div class="scroll"><table><thead><tr><th>Grupo</th><th class="n">Sesiones</th><th class="n">Pases</th><th class="n">Media</th><th class="n">Tocando</th><th class="n">Menos de ' + P.min + '</th><th class="n">Sin pases marcados</th><th class="n">Sin salida</th><th class="n">Más de 3 h</th></tr></thead><tbody>' +
+    '<div class="scroll"><table><thead><tr><th>Grupo</th><th class="n">Sesiones</th><th class="n">Pases</th><th class="n">Media</th><th class="n">Tocando</th><th class="n">Menos de ' + P.min + '</th><th class="n">Sin pases marcados</th><th class="n">Sin salida</th><th class="n">Más de 3 h</th><th class="n">Menos de 1 h 30</th></tr></thead><tbody>' +
     P.porGrupo.map(function(x){ var av = function(v){ return '<td class="n' + (v ? ' tardio' : '') + '">' + v + '</td>'; };
-      return '<tr><td>' + esc(x.g) + '</td><td class="n">' + x.sesiones + '</td><td class="n">' + x.pases + '</td><td class="n">' + (Math.round(x.pases / x.sesiones * 10) / 10).toString().replace('.', ',') + '</td><td class="n">' + esc(durH(x.trabajo)) + '</td>' + av(x.pocos) + av(x.sinPases) + av(x.sinSalida) + av(x.largas) + '</tr>'; }).join('') +
+      return '<tr><td>' + esc(x.g) + '</td><td class="n">' + x.sesiones + '</td><td class="n">' + x.pases + '</td><td class="n">' + (Math.round(x.pases / x.sesiones * 10) / 10).toString().replace('.', ',') + '</td><td class="n">' + esc(durH(x.trabajo)) + '</td>' + av(x.pocos) + av(x.sinPases) + av(x.sinSalida) + av(x.largas) + av(x.cortas || 0) + '</tr>'; }).join('') +
     '</tbody></table></div>' +
     '<p class="suave" style="margin:10px 0 0">Cierre del día en la tablet: <b>' + c.dobleOk + '</b> ' + (c.dobleOk === 1 ? 'día' : 'días') + ' con doble OK' + (c.soloTec ? ', <b>' + c.soloTec + '</b> solo con el OK del técnico' : '') + (c.sinOk ? ', <b>' + c.sinOk + '</b> sin ningún OK' : '') + '.</p>';
   if (P.sesiones.length && r.diasPeriodo <= 62) h += '<details style="margin-top:12px"' + (P.sesiones.length <= 12 ? ' open' : '') + '><summary>Ver cada sesión (' + P.sesiones.length + ')</summary><div class="scroll"><table><thead><tr><th>Día</th><th>Turno</th><th>Grupo</th><th class="n">Pases</th><th>Horas de los pases</th><th class="n">Tocando</th><th class="n">Salida</th><th>Avisos</th><th>Cierre</th></tr></thead><tbody>' +
@@ -554,6 +608,7 @@ function vistaInformes(){
   if (r.facturas && (r.facturas.con || r.facturas.sin)) h += '<p class="msg ' + (r.facturas.sin ? 'aviso' : 'bien') + '">' + (r.facturas.sin ? 'Hay <b>' + r.facturas.sin + '</b> ' + (r.facturas.sin === 1 ? 'actuación' : 'actuaciones') + ' sin número de factura (' + r.facturas.con + ' con número). Anótalos en la pestaña «Quién ha venido» antes de sacar el informe.' : 'Todas las actuaciones (' + r.facturas.con + ') tienen su número de factura.') + '</p>';
   if (r.pagos) h += costeActuaciones(r);
   if (r.porGrupo && r.porGrupo.length) h += seccionGrupos(r);
+  h += seccionPromedios(r);
   h += seccionPases(r);
   h += '<section class="caja"><h2>Por turno</h2><table><thead><tr><th>Turno</th><th class="n">Llegadas</th><th class="n">Personas</th><th class="n">Tarde</th></tr></thead><tbody>' +
     r.porTurno.map(function(x){ return '<tr><td><b>' + esc(x.turno) + '</b></td><td class="n">' + x.registros + '</td><td class="n">' + x.personas + '</td><td class="n">' + x.tarde + (x.registros ? ' <span class="suave">(' + pct(x.tarde, x.registros) + ')</span>' : '') + '</td></tr>'; }).join('') + '</tbody></table></section><div class="espacio"></div>';
@@ -624,7 +679,18 @@ function hojasInforme(r){
   var pgr = PS ? [['Grupo', 'Sesiones', 'Pases', 'Media de pases', 'Tocando (min)', 'Tocando', 'Menos de ' + PS.min + ' pases', 'Sin pases marcados', 'Sin salida', 'Más de 3 h']].concat(PS.porGrupo.map(function(x){ return [x.g, x.sesiones, x.pases, Math.round(x.pases / x.sesiones * 10) / 10, x.trabajo, durH(x.trabajo), x.pocos, x.sinPases, x.sinSalida, x.largas]; })) : null;
   if (pgr){ pgr.push(['Total', PS.totales.sesiones, PS.totales.pases, Math.round(PS.totales.pases / PS.totales.sesiones * 10) / 10, PS.totales.trabajo, durH(PS.totales.trabajo), '', '', '', '']); pgr.push([]); pgr.push(['Días con doble OK', PS.cierres.dobleOk]); pgr.push(['Días solo con OK del técnico', PS.cierres.soloTec]); pgr.push(['Días sin OK', PS.cierres.sinOk]); pgr.push(['Pases registrados desde', fechaDM(PS.desde)]); }
   var pdet = PS ? [['Día', 'Turno', 'Grupo', 'Pases', 'Horas de los pases', 'Tocando (min)', 'Desde el 1.er pase hasta la salida (min)', 'Primer pase', 'Salida', 'Avisos', 'Cierre del día']].concat(PS.sesiones.map(function(x){ return [fechaDM(x[0]), x[1], x[2], x[3], x[9], x[4], x[5], x[6], x[7], x[8], x[10]]; })) : null;
-  var hojasPases = PS ? [{ nombre: 'Pases por grupo', filas: pgr, anchos: [26, 10, 8, 14, 14, 14, 16, 18, 12, 12] }, { nombre: 'Pases detalle', filas: pdet, anchos: [12, 8, 24, 8, 44, 14, 20, 12, 10, 48, 14] }] : [];
+  var AP = PS ? promediosPases(r) : null, prom = null;
+  if (AP){
+    var mn = function(a, n){ return n ? Math.round(a / n) : ''; };
+    prom = [['Día', 'Actuaciones', 'Pases', 'Pases de media', 'Actuación media (min)', 'Actuación media', 'Pase medio (min)', 'Pase medio', 'Menos de 1 h 30']].concat(AP.dias.map(function(D){ return [fechaDM(D.f) + ' (' + fechaCorta(D.f).split(' ')[0] + ')', D.ses, D.pases, Math.round(D.pases / D.ses * 10) / 10, mn(D.act, D.nAct), D.nAct ? durH(D.act / D.nAct) : '', mn(D.toca, D.nToca), D.nToca ? durH(D.toca / D.nToca) : '', D.cortas]; }));
+    var T2 = AP.tot; prom.push(['Media del periodo', T2.ses, T2.pases, T2.ses ? Math.round(T2.pases / T2.ses * 10) / 10 : '', mn(T2.act, T2.nAct), T2.nAct ? durH(T2.act / T2.nAct) : '', mn(T2.toca, T2.nToca), T2.nToca ? durH(T2.toca / T2.nToca) : '', T2.cortas]);
+    prom.push([]); prom.push(['Pase', 'Veces', 'Duración media (min)', 'Descanso medio antes (min)']);
+    AP.nums.forEach(function(N, i){ if (N) prom.push(['Pase ' + (i + 1), N.n, Math.round(N.dur / N.n), N.nDesc ? Math.round(N.desc / N.nDesc) : '']); });
+    prom.push([]); prom.push(['Actuación: del inicio del 1.er pase al final del último. Mínimo 1 h 30; si dura menos, es incidencia.']);
+  }
+  if (pgr) pgr[0].push('Menos de 1 h 30');
+  if (pgr) PS.porGrupo.forEach(function(x, i){ pgr[i + 1].push(x.cortas || 0); });
+  var hojasPases = PS ? (prom ? [{ nombre: 'Promedios actuación', filas: prom, anchos: [22, 12, 8, 14, 20, 16, 16, 14, 16] }] : []).concat([{ nombre: 'Pases por grupo', filas: pgr, anchos: [26, 10, 8, 14, 14, 14, 16, 18, 12, 12] }, { nombre: 'Pases detalle', filas: pdet, anchos: [12, 8, 24, 8, 44, 14, 20, 12, 10, 48, 14] }]) : [];
   return [
     { nombre: 'Coste actuaciones', filas: cos, anchos: [46, 16, 70] },
     { nombre: 'Por músico y técnico', filas: mus, anchos: [30, 12, 12, 16, 16, 16, 12, 16, 18] },

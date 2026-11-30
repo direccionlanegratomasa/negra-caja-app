@@ -76,6 +76,7 @@ label{ display:block; font-weight:700; font-size:16px; margin:0 0 6px; }
 .turnos button{ min-height:72px; border:2px solid var(--tinta); border-radius:10px; background:var(--blanco); font-weight:700; font-size:26px; line-height:1.1; padding:8px 6px; }
 .turnos button small{ display:block; font-size:14px; font-weight:500; margin-top:2px; }
 .turnos button[aria-pressed="true"]{ background:var(--amarillo); box-shadow:3px 3px 0 var(--tinta); }
+.turnos button:disabled{ opacity:.4; border-style:dashed; cursor:not-allowed; }
 .resumen{ display:flex; justify-content:space-between; align-items:center; gap:10px; margin:0 0 10px; font-size:17px; font-weight:700; }
 .resumen span{ font-weight:500; color:var(--suave); font-size:15px; }
 .buscar{ margin:0 0 12px; }
@@ -138,6 +139,8 @@ var CLAVE_SESION = 'lnt-asistencia-sesion';
 var MESES = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
 var DIAS = ['domingo','lunes','martes','miércoles','jueves','viernes','sábado'];
 function estadoInicial(turnos){ return { token: '', paso: 'acceso', msg: null, cargando: false, dia: '', fecha: '', hora: '', turnos: turnos || ['17:00','21:30','00:30'], personas: [], marcas: {}, grupos: [], gruposTurno: {}, pases: {}, cierre: null, cfg: { min: 3, max: 4, sesion: 180 }, quitarMin: 10, jefeListo: true, turno: '', vista: 'llegadas', q: '', enCurso: {}, enviando: false, gSel: {}, ok: '' }; }
+var MIN_PASES = 2;            // 2, 3 o 4 pases es normal
+var MIN_ACTUACION = 90;       // minutos: del inicio del 1.er pase al final del último (1 h 30)
 var S = estadoInicial();
 var TICK = null, RELOJ = null;
 
@@ -229,8 +232,29 @@ function resumen(P, enCurso){
   p.forEach(function(x){ trabajo += Math.max(0, minutos(x.f || horaAhora()) - minutos(x.i)); });
   var ini = p.length ? p[0].i : '', fin = P.s ? P.s.h : (enCurso ? horaAhora() : (p.length && p[p.length - 1].f) || ''), ses = ini && fin ? Math.max(0, minutos(fin) - minutos(ini)) : 0;
   if (ses > S.cfg.sesion) avisos.push('Lleva ' + durTexto(ses) + ' desde el primer pase: más de ' + durTexto(S.cfg.sesion) + '.');
-  if (P.s && P.s.pocos) avisos.push('Salió con solo ' + p.length + (p.length === 1 ? ' pase' : ' pases') + ' (mínimo ' + S.cfg.min + ').');
-  return { trabajo: trabajo, sesion: ses, avisos: avisos };
+  if (P.s && p.length < S.cfg.min) avisos.push('Salió con solo ' + p.length + (p.length === 1 ? ' pase' : ' pases') + ' (mínimo ' + S.cfg.min + ').');
+  var act = duracionActuacion(P);
+  if (P.s && act !== null && act < MIN_ACTUACION) avisos.push('La actuación ha durado ' + durTexto(act) + ': menos del mínimo de ' + durTexto(MIN_ACTUACION) + '. Se anota sola como incidencia.');
+  return { trabajo: trabajo, sesion: ses, avisos: avisos, actuacion: act };
+}
+/* Duración de la actuación: del inicio del 1.er pase al final del último pase terminado. */
+function duracionActuacion(P){
+  var p = (P && P.p) || [], ult = null; p.forEach(function(x){ if (x.f) ult = x; });
+  return p.length && ult ? Math.max(0, minutos(ult.f) - minutos(p[0].i)) : null;
+}
+/* Turno bloqueado: el primero con un grupo que ya ha empezado pases y no tiene la salida marcada. */
+function gruposAbiertos(t){ return gruposDelTurno(t).filter(function(g){ var P = paseDe(t, g); return (P.p || []).length && !P.s; }); }
+function turnoBloqueado(){ if (cerrado()) return ''; for (var i = 0; i < S.turnos.length; i++) if (gruposAbiertos(S.turnos[i]).length) return S.turnos[i]; return ''; }
+/* Incidencias que se anotan solas: actuaciones de menos de 1 h 30. */
+function incidenciasAuto(){
+  var l = [];
+  S.turnos.forEach(function(t){
+    gruposDelTurno(t).forEach(function(g){
+      var P = paseDe(t, g), d = duracionActuacion(P);
+      if (P.s && d !== null && d < MIN_ACTUACION) l.push(g + ' (turno ' + t + '): actuación de ' + durTexto(d) + ' (' + P.p[0].i + ' – ' + P.p.filter(function(x){ return x.f; }).pop().f + '), menos del mínimo de ' + durTexto(MIN_ACTUACION) + '.');
+    });
+  });
+  return l;
 }
 function tarjetaGrupo(t, g){
   var P = paseDe(t, g), p = P.p || [], ult = p[p.length - 1], abierto = !!(ult && !ult.f), k = 'p|' + t + '|' + g, ocupado = !!S.enCurso[k];
@@ -238,7 +262,7 @@ function tarjetaGrupo(t, g){
     (P.s ? 'Salió a las ' + esc(P.s.h) : p.length + ' de ' + S.cfg.min + '–' + S.cfg.max + ' pases') + '</span></div>';
   if (p.length) h += '<ol class="pases">' + p.map(function(x, i){ return '<li><span>Pase ' + (i + 1) + '</span><b>' + esc(x.i) + ' – ' + (x.f ? esc(x.f) : '<em>en curso</em>') + '</b></li>'; }).join('') + '</ol>';
   else h += '<p class="ayuda">Todavía no ha empezado ningún pase.</p>';
-  if (p.length) h += '<p class="ayuda">Tiempo tocando: ' + durTexto(r.trabajo) + (r.sesion ? ' · desde el primer pase: ' + durTexto(r.sesion) : '') + '</p>';
+  if (p.length) h += '<p class="ayuda">Tiempo tocando: ' + durTexto(r.trabajo) + (r.actuacion !== null ? ' · actuación: ' + durTexto(r.actuacion) + ' (mínimo ' + durTexto(MIN_ACTUACION) + ')' : '') + '</p>';
   r.avisos.forEach(function(a){ h += '<p class="msg aviso chico-msg">' + esc(a) + '</p>'; });
   if (!cerrado() && !P.s){
     var bot = '';
@@ -251,7 +275,7 @@ function tarjetaGrupo(t, g){
 }
 function vistaPases(){
   var gs = gruposDelTurno(S.turno), h = '<section class="caja"><div class="resumen"><b>Pases · turno ' + esc(S.turno) + '</b><span>' + gs.length + (gs.length === 1 ? ' grupo' : ' grupos') + '</span></div>';
-  h += '<p class="ayuda nota">Pulsa al empezar y al terminar cada pase. La hora la pone el sistema. Cada grupo hace de ' + S.cfg.min + ' a ' + S.cfg.max + ' pases en ' + durTexto(S.cfg.sesion) + '. Al final, marca «Salida del grupo».</p>';
+  h += '<p class="ayuda nota">Pulsa al empezar y al terminar cada pase. La hora la pone el sistema. Cada grupo hace de ' + S.cfg.min + ' a ' + S.cfg.max + ' pases y la actuación dura como mínimo ' + durTexto(MIN_ACTUACION) + '. Cuando el grupo haya terminado todos sus pases, marca «Salida del grupo»: hasta entonces la tablet se queda en este turno.</p>';
   h += gs.length ? '<ul class="grupos">' + gs.map(function(g){ return tarjetaGrupo(S.turno, g); }).join('') + '</ul>'
     : '<p class="vacio">Aquí aparece cada grupo cuando alguno de sus músicos tiene marcada la llegada en este turno.</p>';
   return h + '</section>';
@@ -269,7 +293,7 @@ function avisosDia(){
       else if (p.length < S.cfg.min) l.push(g + ' (' + t + '): solo ' + p.length + (p.length === 1 ? ' pase.' : ' pases.'));
     });
   });
-  return l;
+  return l.concat(incidenciasAuto());
 }
 function vistaCierre(){
   var c = S.cierre || {}, n = 0, h = '<section class="caja cierre"><h2>Cerrar el día y enviar el informe</h2>';
@@ -290,6 +314,8 @@ function vistaCierre(){
     else {
       var av = avisosDia();
       if (av.length) h += '<div class="msg aviso"><b>Revisa antes de dar el OK</b>' + av.map(function(a){ return esc(a); }).join('<br>') + '</div>';
+      var ia = incidenciasAuto();
+      if (ia.length) h += '<div class="incid"><h3>Incidencias automáticas</h3><p class="ayuda">Se añaden solas al informe al dar el OK.</p>' + ia.map(function(a){ return '<p>' + esc(a) + '</p>'; }).join('') + '</div>';
       h += '<p class="ayuda">Cuando acabe la noche, el técnico de sala revisa las llegadas y los pases y da su OK. Después ya no se puede marcar nada en la tablet.</p>' + formOk('tecnico');
     }
   }
@@ -313,8 +339,10 @@ function vistaTablet(){
   if (S.msg && S.msg.ok) h += '<div class="msg bien" role="status">' + esc(S.msg.ok) + '</div>';
   else if (S.msg) h += '<p class="msg mal" role="alert">' + esc(S.msg.texto) + '</p>';
   if (cerrado()) h += '<p class="msg aviso">El día está cerrado: no se puede marcar nada más en la tablet.</p>';
+  var bl = turnoBloqueado();
+  if (bl) h += '<p class="msg aviso">Turno ' + esc(bl) + ' en curso: la tablet se queda en este turno hasta que marques la salida de ' + esc(gruposAbiertos(bl).join(', ')) + ' en «Pases», cuando haya terminado sus pases.</p>';
   h += '<div class="turnos" role="group" aria-label="Turno">' + S.turnos.map(function(t){
-    return '<button type="button" data-act="turno" data-t="' + esc(t) + '" aria-pressed="' + (S.turno === t) + '">' + esc(t) + '<small>' + Object.keys(marcasDe(t)).length + ' llegadas · ' + gruposDelTurno(t).length + ' grupos</small></button>';
+    return '<button type="button" data-act="turno" data-t="' + esc(t) + '" aria-pressed="' + (S.turno === t) + '"' + (bl && t !== bl ? ' disabled title="Bloqueado hasta marcar la salida del turno ' + esc(bl) + '"' : '') + '>' + esc(t) + '<small>' + Object.keys(marcasDe(t)).length + ' llegadas · ' + gruposDelTurno(t).length + ' grupos</small></button>';
   }).join('') + '</div>';
   h += '<div class="dias" role="tablist">' + [['llegadas', 'Llegadas'], ['pases', 'Pases'], ['cierre', 'Cierre del día']].map(function(v){
     return '<button type="button" role="tab" data-act="vista" data-v="' + v[0] + '" aria-pressed="' + (S.vista === v[0]) + '">' + v[1] + '</button>';
@@ -333,8 +361,9 @@ function pintar(){
 }
 function aplicar(j){
   S.dia = j.dia; S.fecha = j.fecha; S.hora = j.hora; S.turnos = j.turnos || S.turnos; S.personas = j.personas || []; S.marcas = j.marcas || {}; S.grupos = j.grupos || S.grupos || [];
-  S.pases = j.pases || {}; S.gruposTurno = j.gruposTurno || {}; S.cierre = j.cierre || null; S.cfg = j.pasesCfg || S.cfg; S.quitarMin = j.quitarMin || S.quitarMin; S.jefeListo = j.jefeListo !== false;
+  S.pases = j.pases || {}; S.gruposTurno = j.gruposTurno || {}; S.cierre = j.cierre || null; S.cfg = Object.assign({}, S.cfg, j.pasesCfg || {}, { min: MIN_PASES }); S.quitarMin = j.quitarMin || S.quitarMin; S.jefeListo = j.jefeListo !== false;
   if (!S.turno || S.turnos.indexOf(S.turno) < 0) S.turno = turnoPorHora(j.hora);
+  var bl = turnoBloqueado(); if (bl) S.turno = bl;
 }
 async function cargar(){ var j = await pedir('asistenciaLeer', {}); aplicar(j); S.paso = 'tablet'; pintar(); }
 function arrancarRefresco(){
@@ -389,13 +418,24 @@ async function quitar(id, nombre){
 async function marcarPase(t, g, paso, n, confirmar){
   var k = 'p|' + t + '|' + g; if (S.enCurso[k]) return;
   S.enCurso[k] = 1; S.msg = null; pintar();
-  var pedirConfirmar = false;
+  var pedirConfirmar = false, reintentar = false;
   try {
     var j = await pedir('pasesMarcar', { fecha: S.fecha, turno: t, grupo: g, paso: paso, n: n, confirmar: !!confirmar });
     S.pases[t] = S.pases[t] || {}; S.pases[t][j.grupo] = j.pase;
     if (j.estado === 'ya') S.msg = { ok: 'Ya estaba marcado: se mantiene la primera hora.' };
-  } catch (e){ if (e.codigo === 'CONFIRMAR') pedirConfirmar = e.message; else fallo(e); }
-  delete S.enCurso[k]; pintar();
+    else if (paso === 'salida' && !turnoBloqueado()){
+      var sig = turnoPorHora(horaAhora());
+      if (S.turnos.indexOf(sig) > S.turnos.indexOf(t)) S.turno = sig;
+      S.msg = { ok: 'Salida de ' + g + ' marcada. Turno ' + t + ' terminado' + (S.turno !== t ? ': pasas al turno ' + S.turno + '.' : '.') };
+    }
+  } catch (e){
+    // 2, 3 o 4 pases es normal: si el servicio pide confirmar la salida por «pocos pases» y hay al menos MIN_PASES, se confirma sin preguntar.
+    if (e.codigo === 'CONFIRMAR' && paso === 'salida' && !confirmar && (paseDe(t, g).p || []).length >= MIN_PASES) reintentar = true;
+    else if (e.codigo === 'CONFIRMAR') pedirConfirmar = e.message; else fallo(e);
+  }
+  delete S.enCurso[k];
+  if (reintentar) return marcarPase(t, g, paso, n, true);
+  pintar();
   if (pedirConfirmar && confirm(pedirConfirmar + '\n\nQuedará anotado en el informe.')) marcarPase(t, g, paso, n, true);
 }
 async function darOk(quien, form){
@@ -404,6 +444,7 @@ async function darOk(quien, form){
   if (quien === 'tecnico' && avisosDia().length && !confirm('Hay avisos en los pases (están en la lista). ¿Das el OK igualmente? Saldrán en el informe.')) return;
   var k = 'ok|' + quien; S.enCurso[k] = 1; S.msg = null; pintar();
   try {
+    if (quien === 'tecnico'){ var ia = incidenciasAuto(); if (ia.length) incidencias = (ia.map(function(a){ return '[Automática] ' + a; }).join('\n') + (incidencias ? '\n' + incidencias : '')).slice(0, 1500); }
     var j = await pedir('asistenciaOk', { fecha: S.fecha, quien: quien, nombre: nombre, codigo: codigo, incidencias: incidencias });
     S.cierre = j.cierre;
     S.msg = { ok: quien === 'tecnico' ? 'OK del técnico de sala guardado. Falta el OK del jefe de sala.' :
@@ -429,13 +470,18 @@ document.addEventListener('input', function(ev){ if (ev.target.id === 'buscar'){
 document.addEventListener('click', function(ev){
   var b = ev.target.closest && ev.target.closest('[data-act]'); if (!b) return; var a = b.dataset.act;
   if (a === 'salir'){ guardarSesion(null); parar(); S = estadoInicial(S.turnos); pintar(); }
-  else if (a === 'turno'){ S.turno = b.dataset.t; S.msg = null; pintar(); }
+  else if (a === 'turno'){ var bl = turnoBloqueado(); if (bl && b.dataset.t !== bl){ S.turno = bl; S.msg = { texto: 'No puedes cambiar de turno: primero marca la salida de ' + gruposAbiertos(bl).join(', ') + ' (turno ' + bl + ') en «Pases».' }; S.vista = 'pases'; pintar(); return; } S.turno = b.dataset.t; S.msg = null; pintar(); }
   else if (a === 'vista'){ S.vista = b.dataset.v; S.msg = null; pintar(); }
   else if (a === 'llego') llego(b.dataset.id);
   else if (a === 'quitar') quitar(b.dataset.id, b.dataset.n);
   else if (a === 'pase'){
     var d = b.dataset;
-    if (d.paso === 'salida' && !confirm('¿Marcar la salida de ' + d.g + '? Después ya no puede hacer más pases hoy.')) return;
+    if (d.paso === 'salida'){
+      var P = paseDe(d.t, d.g), np = (P.p || []).length, dur = duracionActuacion(P);
+      var txt = '¿' + d.g + ' ha terminado sus pases? Lleva ' + np + (np === 1 ? ' pase' : ' pases') + (dur !== null ? ' y la actuación ha durado ' + durTexto(dur) : '') + '.\n\nAl marcar la salida ya no puede hacer más pases hoy y la tablet deja pasar al siguiente turno.';
+      if (dur !== null && dur < MIN_ACTUACION) txt += '\n\nOJO: dura menos de ' + durTexto(MIN_ACTUACION) + '. Se anotará como incidencia en el informe.';
+      if (!confirm(txt)) return;
+    }
     marcarPase(d.t, d.g, d.paso, d.n ? +d.n : 0, false);
   }
 });
