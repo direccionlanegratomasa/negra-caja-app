@@ -1578,11 +1578,11 @@ function turTabla(nombre, A, dias){
   var h = '<h3 style="margin:18px 0 4px;font-size:17px">' + esc(nombre) + ' · ' + A.personas.length + (A.personas.length === 1 ? ' persona' : ' personas') + ' · ' + turH(A.h) + ' · ' + turE(A.c) + '</h3>';
   h += '<div style="overflow-x:auto"><table class="sim-tabla"><thead><tr><th>Empleado</th>' + dias.map(function(d, i){ return '<th>' + TUR_DIAS[i] + ' ' + turDM(d) + '</th>'; }).join('') + '<th>Horas</th><th>Coste</th></tr></thead><tbody>';
   A.personas.forEach(function(p){
-    h += '<tr><td><b>' + esc(p.n) + '</b>' + (p.sinCoste ? ' <span title="Sin coste por hora en el contrato de Yurest">⚠︎</span>' : '') + '</td>';
+    var puestos = (p.secciones || []).map(function(x){ return String(x).replace(/^[\d.\s]+/, ''); }).join(' · ');
+    h += '<tr><td><b>' + esc(p.n) + '</b>' + (p.sinCoste ? ' <span title="Sin coste por hora en el contrato de Yurest">⚠︎</span>' : '') + (puestos ? '<br><small style="opacity:.7">' + esc(puestos) + '</small>' : '') + '</td>';
     p.t.forEach(function(lista){
       h += '<td style="white-space:nowrap">' + (lista.length ? lista.map(function(t){
-        var extra = t.s && t.s !== nombre ? ' <small>(' + esc(t.s) + ')</small>' : '';
-        return esc(t.ini) + '–' + esc(t.fin) + (t.pub === false ? ' *' : '') + extra;
+        return esc(t.ini) + '–' + esc(t.fin) + (t.pub === false ? ' *' : '');
       }).join('<br>') : '<span style="opacity:.35">—</span>') + '</td>';
     });
     h += '<td>' + turH(p.h) + '</td><td><b>' + (p.sinCoste && !p.c ? '—' : turE(p.c)) + '</b></td></tr>';
@@ -1615,7 +1615,7 @@ function vistaTurnos(){
     '<div><small>Coste medio por hora</small><b>' + (s.total.h ? turE(s.total.c / s.total.h) : '—') + '</b><em>cocina y sala</em></div></div>';
   if (s.avisos && s.avisos.length) h += '<div class="aviso warn">' + s.avisos.map(esc).join('<br>') + '</div>';
   h += turTabla('Cocina', C, s.dias) + turTabla('Sala', Sa, s.dias);
-  h += '<p class="sub-txt">Un turno que empieza antes de las 06:00 cuenta en la jornada del día anterior. * = turno sin publicar en Yurest cuando se guardó. ⚠︎ = sin coste por hora en el contrato. Entre paréntesis, la sección de Yurest si no coincide con el área.</p>';
+  h += '<p class="sub-txt">Un turno que empieza antes de las 06:00 cuenta en la jornada del día anterior. * = turno sin publicar en Yurest cuando se guardó. ⚠︎ = sin coste por hora en el contrato. Debajo de cada nombre, su puesto en Yurest.</p>';
   h += '<p><button type="button" class="btn claro" data-act="tur-csv">Descargar para Excel (CSV)</button></p>';
   h += '<p class="sub-txt">Planificación guardada el ' + esc(s.generado || '') + '. Es una foto: si después se cambia el cuadrante en Yurest, esta semana no cambia.</p>';
   return h + '</section>';
