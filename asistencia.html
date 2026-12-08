@@ -143,6 +143,10 @@ var MIN_PASES = 2;            // 2, 3 o 4 pases es normal
 var MIN_ACTUACION = 90;       // minutos: del inicio del 1.er pase al final del último (1 h 30)
 var S = estadoInicial();
 var TICK = null, RELOJ = null;
+/* Cambios recién guardados (llegadas y pases). Justo después de guardar, el servicio a veces lee todavía la versión
+   anterior del archivo: al salir y volver a entrar (o al refrescar) la pantalla volvía al estado de antes.
+   Se guardan en la tablet unos minutos y se aplican encima de lo que llega del servicio mientras éste no los refleje. */
+var CLAVE_RECIENTES = 'lnt-asistencia-recientes', VIGENCIA_RECIENTE = 10 * 60000, GEN = 0;
 
 function esc(s){ return String(s).replace(/[&<>"']/g, function(c){ return { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]; }); }
 function pad(n){ return (n < 10 ? '0' : '') + n; }
@@ -150,6 +154,30 @@ function fechaLarga(iso){ var p = iso.split('-'), d = new Date(Date.UTC(+p[0], +
 function mayus(s){ return s.charAt(0).toUpperCase() + s.slice(1); }
 function guardarSesion(v){ try { if (v) localStorage.setItem(CLAVE_SESION, JSON.stringify(v)); else localStorage.removeItem(CLAVE_SESION); } catch (e){} }
 function leerSesion(){ try { var v = JSON.parse(localStorage.getItem(CLAVE_SESION) || 'null'); return v && typeof v.token === 'string' && v.expira && Date.parse(v.expira) > Date.now() ? v : null; } catch (e){ return null; } }
+
+function leerRecientes(){ try { var l = JSON.parse(localStorage.getItem(CLAVE_RECIENTES) || '[]'); return Array.isArray(l) ? l.filter(function(x){ return x && x.hasta > Date.now(); }) : []; } catch (e){ return []; } }
+function guardarRecientes(l){ try { if (l.length) localStorage.setItem(CLAVE_RECIENTES, JSON.stringify(l)); else localStorage.removeItem(CLAVE_RECIENTES); } catch (e){} }
+function anotarReciente(x){ var l = leerRecientes().filter(function(y){ return y.k !== x.k; }); x.hasta = Date.now() + VIGENCIA_RECIENTE; l.push(x); guardarRecientes(l); GEN++; }
+function avancePase(P){ var p = (P && P.p) || [], u = p[p.length - 1]; return (P && P.s ? 1000 : 0) + p.length * 2 + (u && u.f ? 1 : 0); }
+function mezclarRecientes(){
+  var l = leerRecientes(); guardarRecientes(l);
+  l.forEach(function(x){
+    if (x.fecha !== S.fecha) return;
+    if (x.tipo === 'pase'){
+      var srv = ((S.pases || {})[x.t] || {})[x.g];
+      if (avancePase(x.pase) > avancePase(srv)){ S.pases[x.t] = S.pases[x.t] || {}; S.pases[x.t][x.g] = x.pase; }
+    } else if (x.tipo === 'marca'){
+      var M = S.marcas[x.t] = S.marcas[x.t] || {}, m = M[x.id];
+      if (!m || Date.parse(m.reg || '') < Date.parse(x.marca.reg || '')){
+        M[x.id] = x.marca; var gt = S.gruposTurno[x.t] = S.gruposTurno[x.t] || [];
+        if (x.marca.g && gt.indexOf(x.marca.g) < 0) gt.push(x.marca.g);
+      }
+    } else if (x.tipo === 'quitar'){
+      var Q = S.marcas[x.t] || {};
+      if (Q[x.id] && Date.parse(Q[x.id].reg || '') < Date.parse(x.cuando)) delete Q[x.id];
+    }
+  });
+}
 
 async function pedir(accion, datos){
   if (URL_SERVICIO.indexOf('http') !== 0) throw new Error('Falta indicar la dirección del servicio.');
@@ -361,7 +389,7 @@ function pintar(){
 }
 function aplicar(j){
   S.dia = j.dia; S.fecha = j.fecha; S.hora = j.hora; S.turnos = j.turnos || S.turnos; S.personas = j.personas || []; S.marcas = j.marcas || {}; S.grupos = j.grupos || S.grupos || [];
-  S.pases = j.pases || {}; S.gruposTurno = j.gruposTurno || {}; S.cierre = j.cierre || null; S.cfg = Object.assign({}, S.cfg, j.pasesCfg || {}, { min: MIN_PASES }); S.quitarMin = j.quitarMin || S.quitarMin; S.jefeListo = j.jefeListo !== false;
+  S.pases = j.pases || {}; S.gruposTurno = j.gruposTurno || {}; S.cierre = j.cierre || null; mezclarRecientes(); S.cfg = Object.assign({}, S.cfg, j.pasesCfg || {}, { min: MIN_PASES }); S.quitarMin = j.quitarMin || S.quitarMin; S.jefeListo = j.jefeListo !== false;
   if (!S.turno || S.turnos.indexOf(S.turno) < 0) S.turno = turnoPorHora(j.hora);
   var bl = turnoBloqueado(); if (bl) S.turno = bl;
 }
@@ -370,7 +398,7 @@ function arrancarRefresco(){
   parar();
   TICK = setInterval(async function(){
     if (S.paso !== 'tablet' || document.hidden || Object.keys(S.enCurso).length || ocupadoEscribiendo()) return;
-    try { var j = await pedir('asistenciaLeer', {}); if (Object.keys(S.enCurso).length || ocupadoEscribiendo()) return; aplicar(j); pintar(); } catch (e){ if (e.codigo === 'SESION'){ sesionCaducada(); pintar(); } }
+    var g0 = GEN; try { var j = await pedir('asistenciaLeer', {}); if (GEN !== g0 || Object.keys(S.enCurso).length || ocupadoEscribiendo()) return; aplicar(j); pintar(); } catch (e){ if (e.codigo === 'SESION'){ sesionCaducada(); pintar(); } }
   }, 60000);
   RELOJ = setInterval(function(){ if (S.paso === 'tablet' && S.vista === 'pases' && !ocupadoEscribiendo() && !Object.keys(S.enCurso).length) pintar(); }, 30000);   // el tiempo de los pases en curso
 }
@@ -394,7 +422,7 @@ async function llego(id){
   S.enCurso[k] = 1; S.msg = null; pintar();
   try {
     var j = await pedir('asistenciaMarcar', { fecha: S.fecha, turno: S.turno, personaId: id, grupo: g });
-    if (!S.marcas[j.turno]) S.marcas[j.turno] = {}; S.marcas[j.turno][id] = j.marca;
+    if (!S.marcas[j.turno]) S.marcas[j.turno] = {}; S.marcas[j.turno][id] = j.marca; anotarReciente({ k: 'm|' + j.turno + '|' + id, tipo: 'marca', fecha: S.fecha, t: j.turno, id: id, marca: j.marca });
     S.gruposTurno[j.turno] = S.gruposTurno[j.turno] || []; if (j.marca.g && S.gruposTurno[j.turno].indexOf(j.marca.g) < 0) S.gruposTurno[j.turno].push(j.marca.g);
   } catch (e){ fallo(e); if (e.codigo === 'NOAUTORIZADO'){ try { await cargar(); } catch (x){} } }
   delete S.enCurso[k]; pintar();
@@ -402,7 +430,7 @@ async function llego(id){
 async function cambiarGrupo(id, g){
   if (!g) return;
   var k = id + '|' + S.turno; if (S.enCurso[k]) return; S.enCurso[k] = 1;
-  try { var j = await pedir('asistenciaMarcar', { fecha: S.fecha, turno: S.turno, personaId: id, grupo: g }); S.marcas[j.turno][id] = j.marca; S.msg = null; }
+  try { var j = await pedir('asistenciaMarcar', { fecha: S.fecha, turno: S.turno, personaId: id, grupo: g }); S.marcas[j.turno][id] = j.marca; anotarReciente({ k: 'm|' + j.turno + '|' + id, tipo: 'marca', fecha: S.fecha, t: j.turno, id: id, marca: j.marca }); S.msg = null; }
   catch (e){ fallo(e); }
   delete S.enCurso[k];
   try { await cargar(); } catch (x){ pintar(); }
@@ -410,7 +438,7 @@ async function cambiarGrupo(id, g){
 async function quitar(id, nombre){
   if (!confirm('¿Quitar a ' + nombre + ' del turno ' + S.turno + '? Se borra su llegada.')) return;
   var k = id + '|' + S.turno; S.enCurso[k] = 1;
-  try { await pedir('asistenciaQuitar', { fecha: S.fecha, turno: S.turno, personaId: id }); delete S.marcas[S.turno][id]; S.msg = null; }
+  try { await pedir('asistenciaQuitar', { fecha: S.fecha, turno: S.turno, personaId: id }); delete S.marcas[S.turno][id]; anotarReciente({ k: 'm|' + S.turno + '|' + id, tipo: 'quitar', fecha: S.fecha, t: S.turno, id: id, cuando: new Date().toISOString() }); S.msg = null; }
   catch (e){ fallo(e); }
   delete S.enCurso[k];
   try { await cargar(); } catch (x){ pintar(); }
@@ -421,7 +449,7 @@ async function marcarPase(t, g, paso, n, confirmar){
   var pedirConfirmar = false, reintentar = false;
   try {
     var j = await pedir('pasesMarcar', { fecha: S.fecha, turno: t, grupo: g, paso: paso, n: n, confirmar: !!confirmar });
-    S.pases[t] = S.pases[t] || {}; S.pases[t][j.grupo] = j.pase;
+    S.pases[t] = S.pases[t] || {}; S.pases[t][j.grupo] = j.pase; anotarReciente({ k: 'p|' + t + '|' + j.grupo, tipo: 'pase', fecha: j.fecha || S.fecha, t: t, g: j.grupo, pase: j.pase });
     if (j.estado === 'ya') S.msg = { ok: 'Ya estaba marcado: se mantiene la primera hora.' };
     else if (paso === 'salida' && !turnoBloqueado()){
       var sig = turnoPorHora(horaAhora());
