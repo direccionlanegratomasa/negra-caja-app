@@ -1322,7 +1322,9 @@ async function cdrCargar(){
   v.cargando = false; if (S.tab === 'cuadre') pintarPag();
 }
 function cdrE(c){ return T.fmtEur(c); }
-function cdrBloque(titulo, x){
+/* Gastos pagados de la caja en la jornada (suma de los gastos de todos los cierres de caja). null si no hay ningún cierre. */
+function cdrGastosDia(dia){ var l = S.cdr && S.cdr.cierres && S.cdr.cierres[dia] ? S.cdr.cierres[dia] : []; if (!l.length) return null; var g = 0; l.forEach(function(x){ g += x.gastos || 0; }); return g; }
+function cdrBloque(titulo, x, gastos){
   var ms = Object.keys(x.c).sort(function(a, b){ return x.c[b] - x.c[a]; }), cobrado = 0; ms.forEach(function(m){ cobrado += x.c[m]; });
   var dif = cobrado - x.v;
   var h = '<div class="bloque" style="margin-top:14px"><h3 style="margin:0 0 4px;font-size:17px">' + esc(titulo) + '</h3>' +
@@ -1330,7 +1332,13 @@ function cdrBloque(titulo, x){
   if (!ms.length) return h + '<p class="sub-txt">Sin cobros este día.</p></div>';
   h += '<div style="overflow-x:auto"><table class="sim-tabla cdr-t"><thead><tr><th>Forma de pago</th><th style="text-align:right">Importe</th><th style="text-align:right">% </th></tr></thead><tbody>' +
     ms.map(function(m){ return '<tr><td>' + esc(m) + '</td><td style="text-align:right">' + cdrE(x.c[m]) + '</td><td style="text-align:right">' + (cobrado ? (x.c[m] / cobrado * 100).toFixed(1).replace('.', ',') : '0') + ' %</td></tr>'; }).join('') +
-    '<tr><td><b>Total cobrado</b></td><td style="text-align:right"><b>' + cdrE(cobrado) + '</b></td><td></td></tr></tbody></table></div>';
+    '<tr><td><b>Total cobrado</b></td><td style="text-align:right"><b>' + cdrE(cobrado) + '</b></td><td></td></tr>' +
+    (gastos !== undefined ? (gastos === null
+      ? '<tr><td>Gastos pagados de caja</td><td style="text-align:right"><span class="sub-txt">sin cierre</span></td><td></td></tr>'
+      : '<tr><td>Gastos pagados de caja</td><td style="text-align:right">' + (gastos ? '−' : '') + cdrE(gastos) + '</td><td></td></tr>' +
+        '<tr><td><b>Total menos gastos</b></td><td style="text-align:right"><b>' + cdrE(cobrado - gastos) + '</b></td><td></td></tr>') : '') +
+    '</tbody></table></div>';
+  if (gastos !== undefined) h += '<p class="sub-txt">Gastos pagados de caja = la suma de los gastos que apuntan los encargados en los cierres de caja de la jornada.</p>';
   if (Math.abs(dif) >= 1) h += '<p class="sub-txt">Diferencia entre lo cobrado y las ventas: <b>' + (dif > 0 ? '+' : '−') + cdrE(Math.abs(dif)) + '</b> (propinas, descuentos de cobro, cuentas a crédito u otros ajustes de Ágora).</p>';
   return h + '</div>';
 }
@@ -1411,6 +1419,7 @@ async function cdrPdf(){
           if (h.section !== 'body') return;
           var raw = h.row.raw, ult = h.row.index === filas.length - 1 && opc.totalUlt;
           if (ult){ h.cell.styles.fontStyle = 'bold'; h.cell.styles.fillColor = [232, 232, 232]; }
+          if (opc.negrita !== undefined && h.row.index === opc.negrita) h.cell.styles.fontStyle = 'bold';
           if (opc.difCol !== undefined && h.column.index === opc.difCol){
             var t = String(h.cell.raw); h.cell.styles.fontStyle = 'bold';
             if (t === 'cuadra') h.cell.styles.textColor = VERDE; else if (/^[+-]/.test(t)) h.cell.styles.textColor = ROJO;
@@ -1418,14 +1427,16 @@ async function cdrPdf(){
         } });
       y = doc.lastAutoTable.finalY + 6 * k;
     };
-    var bloque = function(nom, x){
+    var bloque = function(nom, x, gas){
       var ms = Object.keys(x.c).sort(function(a, b){ return x.c[b] - x.c[a]; }), cob = 0; ms.forEach(function(k){ cob += x.c[k]; });
       titulo(nom, 'Ventas ' + pe(x.v) + '  ·  ' + x.t + ' tickets');
       var filas = ms.map(function(k){ return [k, pe(x.c[k]), (cob ? (x.c[k] / cob * 100).toFixed(1).replace('.', ',') : '0') + ' %']; });
       if (!filas.length) filas.push(['Sin cobros este día', '', '']); else filas.push(['Total cobrado', pe(cob), '']);
-      tabla(['Forma de pago', 'Importe', '%'], filas, { totalUlt: ms.length > 0, cols: { 0: { cellWidth: 90 }, 1: { halign: 'right', cellWidth: 46 }, 2: { halign: 'right', cellWidth: 46 } } });
+      var conG = ms.length > 0 && gas !== undefined;
+      if (conG){ if (gas === null) filas.push(['Gastos pagados de caja', 'sin cierre', '']); else { filas.push(['Gastos pagados de caja', (gas ? '-' : '') + pe(gas), '']); filas.push(['Total menos gastos', pe(cob - gas), '']); } }
+      tabla(['Forma de pago', 'Importe', '%'], filas, { totalUlt: ms.length > 0 && !(conG && gas === null), negrita: conG ? ms.length : -1, cols: { 0: { cellWidth: 90 }, 1: { halign: 'right', cellWidth: 46 }, 2: { halign: 'right', cellWidth: 46 } } });
     };
-    bloque('VENTAS TOTAL', d.total); bloque('VENTAS DE PUERTA', d.puerta); bloque('VENTAS DE SALA Y BARRA', d.sb);
+    bloque('VENTAS TOTAL', d.total, cdrGastosDia(v.dia)); bloque('VENTAS DE PUERTA', d.puerta); bloque('VENTAS DE SALA Y BARRA', d.sb);
     // conciliaciones
     var gr = [['Puerta', 'puerta', d.puerta], ['Sala y barra', 'sb', d.sb]];
     if (!lista.length){
@@ -1474,7 +1485,12 @@ function cdrCsvTexto(f, d){
   L.push(['Cuadre de caja diaria', T.fmtFecha(f)].map(q).join(';')); L.push('');
   [['Total', d.total], ['Puerta', d.puerta], ['Sala y barra', d.sb]].forEach(function(g){
     L.push([g[0], 'Ventas con IVA', n(g[1].v), g[1].t + ' tickets'].map(q).join(';'));
-    Object.keys(g[1].c).sort().forEach(function(m){ L.push(['', m, n(g[1].c[m])].map(q).join(';')); }); L.push('');
+    Object.keys(g[1].c).sort().forEach(function(m){ L.push(['', m, n(g[1].c[m])].map(q).join(';')); });
+    if (g[0] === 'Total'){ var cob = 0; Object.keys(g[1].c).forEach(function(m){ cob += g[1].c[m]; }); var gd = cdrGastosDia(f);
+      L.push(['', 'Total cobrado', n(cob)].map(q).join(';'));
+      L.push(['', 'Gastos pagados de caja', gd === null ? 'sin cierre' : n(-gd)].map(q).join(';'));
+      if (gd !== null) L.push(['', 'Total menos gastos', n(cob - gd)].map(q).join(';')); }
+    L.push('');
   });
   var lc = S.cdr && S.cdr.cierres && S.cdr.cierres[f] ? S.cdr.cierres[f] : [];
   if (lc.length){
@@ -1505,7 +1521,7 @@ function vistaCuadre(){
     '<div class="fila"><button type="button" class="btn claro" data-act="cdr-ant"' + (i <= 0 ? ' disabled' : '') + '>◀ Día anterior</button> <button type="button" class="btn claro" data-act="cdr-sig"' + (i >= ks.length - 1 ? ' disabled' : '') + '>Día siguiente ▶</button></div></div></div>';
   if (!d) return h + '<div class="vacio"><b>No hay cuadre guardado para ese día</b>Hay cuadres del ' + T.fmtFecha(ks[0]) + ' al ' + T.fmtFecha(ks[ks.length - 1]) + '. Si ese día se trabajó, puede que no se haya cargado todavía.</div></section>';
   h += '<h3 style="margin:16px 0 2px;font-size:17px">' + esc(T.fmtFecha(v.dia)) + '</h3>';
-  h += cdrBloque('Ventas total', d.total) + cdrBloque('Ventas de puerta', d.puerta) + cdrBloque('Ventas de sala y barra', d.sb);
+  h += cdrBloque('Ventas total', d.total, cdrGastosDia(v.dia)) + cdrBloque('Ventas de puerta', d.puerta) + cdrBloque('Ventas de sala y barra', d.sb);
   h += cdrConciliacion(v.dia, d);
   h += '<p><button type="button" class="btn" data-act="cdr-pdf">Descargar PDF</button> <button type="button" class="btn claro" data-act="cdr-csv">Descargar para Excel (CSV)</button></p></section>';
   return h;
