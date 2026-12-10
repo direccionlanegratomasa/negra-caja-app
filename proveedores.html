@@ -102,6 +102,7 @@ main{max-width:900px;margin:0 auto;padding:6px 12px 110px}
 .menu-op .btn{text-align:left}
 .nota{font-size:13px;color:var(--suave);margin:4px 0 12px}
 .toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:var(--tinta);color:var(--blanco);padding:10px 16px;border-radius:10px;font-size:14px;z-index:60;max-width:90vw}
+.vcard{margin-top:12px;padding:10px;font-size:14px}.agenda-tel{margin-top:6px;padding:11px;font-size:15px}
 </style>
 </head>
 <body>
@@ -258,6 +259,7 @@ function tarjeta(p){
       ${fila('Notas', esc(p.notas))}
       ${fila('Modificado', esc(p.actualizado))}
     </dl>
+    <button class="btn sec vcard" data-vcard="${p.id}">📲 Guardar en mis contactos</button>
     <div class="botones-det">
       <button class="btn sec" data-editar="${p.id}">✏️ Editar</button>
       <button class="btn peligro" data-borrar="${p.id}">🗑 Eliminar</button>
@@ -276,6 +278,53 @@ function pintar(){
   $('#lista').innerHTML = Object.keys(grupos).sort((a,b) => a.localeCompare(b,'es')).map(g =>
     `<section class="grupo"><h2><span>${esc(g)}</span><span>${grupos[g].length}</span></h2>${grupos[g].sort((a,b)=>a.nombre.localeCompare(b.nombre,'es')).map(tarjeta).join('')}</section>`
   ).join('');
+}
+
+/* ---------- Agenda del teléfono ---------- */
+const PICKER = 'contacts' in navigator && 'ContactsManager' in window;
+function telBonito(t){
+  let d = String(t || '').replace(/[^\d+]/g, '');
+  if (d.startsWith('+34')) d = d.slice(3); else if (d.startsWith('0034')) d = d.slice(4);
+  return /^\d{9}$/.test(d) ? d.replace(/(\d{3})(\d{3})(\d{3})/, '$1 $2 $3') : String(t || '').trim();
+}
+async function elegirDeAgenda(){
+  try {
+    const sel = await navigator.contacts.select(['name','tel','email'], { multiple: false });
+    if (!sel || !sel.length) return;
+    const c = sel[0], nombre = (c.name || [])[0] || '';
+    const tels = [...new Set((c.tel || []).map(telBonito).filter(Boolean))];
+    const movil = tels.find(t => /^[67]/.test(t)) || '';
+    const fijo = tels.find(t => t !== movil) || '';
+    const pon = (id, v) => { if (v && !$(id).value.trim()) $(id).value = v; else if (v && id !== '#f_nombre') $(id).value = v; };
+    if (nombre){ $('#f_contacto').value = nombre; if (!$('#f_nombre').value.trim()) $('#f_nombre').value = nombre; }
+    pon('#f_movil', movil); pon('#f_telefono', fijo);
+    const mails = [...new Set(c.email || [])].filter(Boolean);
+    if (mails.length) $('#f_email').value = mails.join(' · ');
+    toast('Contacto cargado. Revisa y pulsa Guardar.');
+  } catch(e){ if (e && e.name !== 'AbortError') toast('No se ha podido abrir la agenda del teléfono.'); }
+}
+function vcardEsc(v){ return String(v || '').replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/[,;]/g, m => '\\' + m); }
+function guardarContacto(id){
+  const p = S.lista.find(x => x.id === id); if (!p) return;
+  const e = estado(p);
+  const fn = p.contacto ? `${p.contacto} (${p.nombre})` : p.nombre;
+  const l = ['BEGIN:VCARD','VERSION:3.0', 'FN:' + vcardEsc(fn), 'N:' + vcardEsc(p.contacto ? p.contacto + ' (' + p.nombre + ')' : p.nombre) + ';;;;', 'ORG:' + vcardEsc(p.nombre)];
+  if (p.compra) l.push('TITLE:' + vcardEsc('Proveedor La Negra Tomasa'));
+  if (e.m) l.push('TEL;TYPE=CELL:' + (e.m.movilES ? '+' + e.m.movilES : e.m.tel));
+  if (e.t) l.push('TEL;TYPE=WORK,VOICE:' + (e.t.movilES ? '+' + e.t.movilES : (e.t.tel.length === 9 ? '+34' + e.t.tel : e.t.tel)));
+  emails(p.email).forEach(m => l.push('EMAIL;TYPE=WORK:' + m));
+  const nota = [p.compra, p.categoria, p.notas].filter(Boolean).join(' · ');
+  if (nota) l.push('NOTE:' + vcardEsc(nota));
+  l.push('CATEGORIES:' + vcardEsc('Proveedores La Negra Tomasa'), 'END:VCARD');
+  const blob = new Blob([l.join('\r\n') + '\r\n'], { type: 'text/vcard;charset=utf-8' });
+  const nombreArchivo = (p.contacto ? p.contacto + ' ' : '') + p.nombre;
+  const archivo = nombreArchivo.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w\s.-]/g, '').trim().slice(0, 60) + '.vcf';
+  const url = URL.createObjectURL(blob);
+  if (/iPhone|iPad|iPod/i.test(navigator.userAgent)){ location.href = url; setTimeout(() => URL.revokeObjectURL(url), 60000); return; }
+  const a = document.createElement('a');
+  a.href = url; a.download = archivo; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  toast('Abre el archivo descargado para añadirlo a tus contactos');
 }
 
 /* ---------- Hojas ---------- */
@@ -306,6 +355,7 @@ function abrirEditor(id){
     <form id="fEditor">
       ${campo('nombre','Proveedor *','text','required')}
       <label for="f_compra">Qué le compramos / servicio</label><textarea id="f_compra">${esc(p.compra)}</textarea>
+      ${PICKER ? '<button type="button" class="btn sec agenda-tel" id="fAgenda">📇 Elegir de mi agenda del teléfono</button>' : ''}
       ${campo('contacto','Persona de contacto')}
       <div class="dos"><div>${campo('movil','Móvil','tel')}</div><div>${campo('telefono','Teléfono','tel')}</div></div>
       ${campo('email','Email (varios separados por ·)','text','inputmode="email"')}
@@ -329,6 +379,7 @@ function abrirEditor(id){
     const ok = await accion($('#fGuardar'), 'Guardando…', async () => { const j = await pedir('guardar', { proveedor: d }); recibir(j.lista); S.abiertas.add(j.id); });
     if (ok){ cerrarHoja(); pintar(); toast('Guardado para todos'); }
   };
+  if (PICKER) $('#fAgenda').onclick = elegirDeAgenda;
   setTimeout(() => !id && $('#f_nombre').focus(), 50);
 }
 function abrirMenu(){
@@ -362,9 +413,10 @@ async function exportar(){
 
 /* ---------- Eventos ---------- */
 document.addEventListener('click', ev => {
-  const t = ev.target.closest('[data-abrir],[data-editar],[data-borrar],[data-tipo],[data-flag]');
+  const t = ev.target.closest('[data-abrir],[data-editar],[data-borrar],[data-vcard],[data-tipo],[data-flag]');
   if (!t) return;
   if (t.dataset.borrar){ eliminar(t.dataset.borrar, t); return; }
+  if (t.dataset.vcard){ guardarContacto(t.dataset.vcard); return; }
   if (t.dataset.editar){ abrirEditor(t.dataset.editar); return; }
   if (t.dataset.abrir){ const id = t.dataset.abrir; S.abiertas.has(id) ? S.abiertas.delete(id) : S.abiertas.add(id); t.parentElement.classList.toggle('abierta'); return; }
   if (t.dataset.tipo !== undefined){ S.tipo = t.dataset.tipo; pintar(); return; }
