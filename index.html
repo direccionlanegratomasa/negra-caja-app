@@ -377,7 +377,12 @@ const RETIROS_FIELDS = [
   {key:'persona', label:'Quién realizó el retiro', type:'select', options:RETIRO_PERSONAS},
   {key:'motivo', label:'Motivo', type:'text'}
 ];
+const TIPO_GENERAL = 'Gasto general';
+const TIPO_EXTRA = 'Pago extra a empleado';
+const TIPOS_GASTO = [TIPO_GENERAL, TIPO_EXTRA];
 const GASTOS_FIELDS = [
+  {key:'tipo', label:'Tipo de gasto', type:'select', options:TIPOS_GASTO},
+  {key:'empleado', label:'Empleado que cobra el pago extra', type:'empleadoYurest', showIf: it => it.tipo === TIPO_EXTRA},
   {key:'concepto', label:'Concepto del gasto', type:'text'},
   {key:'autorizado', label:'Autorizado por', type:'select', options:AUTORIZADORES},
   {key:'foto', label:'Foto del ticket / factura (opcional)', type:'photo', required:false}
@@ -509,6 +514,7 @@ async function init(){
   if(!state.form.empleado) state.form.empleado = session.nombre;
   state.loading = false;
   render();
+  cargarEmpleadosYurest(session.token);
   setupKeyboardHandling();
 }
 
@@ -844,10 +850,31 @@ function setText(id, value){
   if(el) el.textContent = value;
 }
 
+/* Empleados activos de Yurest para el «pago extra a empleado». Si falla, se escribe el nombre a mano. */
+async function cargarEmpleadosYurest(token){
+  if(state.empleadosYurestCargando || (state.empleadosYurest && state.empleadosYurest.length)) return;
+  state.empleadosYurestCargando = true;
+  try{
+    const j = await pedir('cajaEmpleadosYurest', { token });
+    state.empleadosYurest = Array.isArray(j.empleados) ? j.empleados : [];
+  }catch(err){ state.empleadosYurest = []; }
+  state.empleadosYurestCargando = false;
+  if((state.form.gastos || []).some(g=> g.tipo === TIPO_EXTRA) && !state.modalEntry && !state.saving) render();
+}
+
 function fieldInputHtml(kind, idx, field, item){
   const val = item[field.key] || '';
   if(field.type === 'select'){
     return `<select data-kind="${kind}" data-idx="${idx}" data-field="${field.key}">${selectOptions(field.options, val, 'Selecciona')}</select>`;
+  }
+  if(field.type === 'empleadoYurest'){
+    const lista = state.empleadosYurest || [];
+    if(lista.length){
+      const opciones = (val && lista.indexOf(val) < 0) ? [val, ...lista] : lista;
+      return `<select data-kind="${kind}" data-idx="${idx}" data-field="${field.key}">${selectOptions(opciones, val, 'Selecciona el empleado')}</select>`;
+    }
+    return `<input type="text" data-kind="${kind}" data-idx="${idx}" data-field="${field.key}" value="${esc(val)}" placeholder="Nombre y apellido">` +
+      `<div class="hint" style="margin-top:6px">${state.empleadosYurestCargando ? 'Cargando la lista de empleados de Yurest…' : 'No se ha podido cargar la lista de Yurest: escribe el nombre completo.'}</div>`;
   }
   if(field.type === 'photo'){
     const inputId = `photo-${kind}-${idx}-${field.key}`;
@@ -895,9 +922,9 @@ function renderLineSection(containerId, items, kind, fieldsConfig, addLabel, tot
       <div class="amount-row">
         <div class="field" style="margin-bottom:0"><label>Monto</label><input type="number" inputmode="decimal" data-kind="${kind}" data-idx="${idx}" data-field="monto" value="${item.monto ?? 0}" placeholder="0.00" onfocus="this.select()"></div>
       </div>
-      ${fieldsConfig.map((field,fi)=>`
-        <div class="field" style="margin-bottom:${fi===fieldsConfig.length-1?'0':'12px'}"><label>${field.label}</label>${fieldInputHtml(kind, idx, field, item)}</div>
-      `).join('')}
+      ${(()=>{ const vis = fieldsConfig.filter(fc=> !fc.showIf || fc.showIf(item)); return vis.map((field,fi)=>`
+        <div class="field" style="margin-bottom:${fi===vis.length-1?'0':'12px'}"><label>${field.label}</label>${fieldInputHtml(kind, idx, field, item)}</div>
+      `).join(''); })()}
     </div>
   `).join('') + `<button class="btn-add" data-kind="${kind}" type="button">+ ${addLabel}</button>` +
   `<div class="subtotal-line"><span>Total</span><span id="total-${kind}-val">${money(total)}</span></div>`;
@@ -908,6 +935,7 @@ function renderLineSection(containerId, items, kind, fieldsConfig, addLabel, tot
       const {kind, idx, field} = e.target.dataset;
       state.form[kind][idx][field] = e.target.value;
       if(field === 'monto') refreshCalc();
+      if(field === 'tipo'){ if(e.target.value !== TIPO_EXTRA) state.form[kind][idx].empleado = ''; render(); }
     };
     if(inp.tagName === 'SELECT'){ inp.onchange = handler; }
     else { inp.oninput = handler; }
@@ -998,6 +1026,11 @@ async function handleGuardar(){
   const f = state.form;
   if(!f.empleado){ showNotice('Falta información', 'Selecciona el empleado que realiza el cierre.'); return; }
   if(f.totalTarjeta === '' || f.totalTarjeta === null || f.totalTarjeta === undefined || isNaN(Number(String(f.totalTarjeta).replace(',','.')))){ showNotice('Falta información', 'Escribe el total cobrado en tarjeta que indica el cierre del datáfono (si no hubo cobros con tarjeta, escribe 0).'); const t = byId('f-tarjeta'); if(t) t.focus(); return; }
+  for(let i = 0; i < (f.gastos || []).length; i++){
+    const g = f.gastos[i];
+    if(!g.tipo){ showNotice('Falta información', `Gasto ${i+1}: elige el tipo de gasto (gasto general o pago extra a un empleado).`); return; }
+    if(g.tipo === TIPO_EXTRA && !String(g.empleado || '').trim()){ showNotice('Falta información', `Gasto ${i+1}: elige el empleado que cobra el pago extra.`); return; }
+  }
   const c = calc(f);
   await guardarCierreDefinitivo(f, c);
 }

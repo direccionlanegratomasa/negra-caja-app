@@ -1314,6 +1314,7 @@ async function cdrCargar(){
   try {
     var ses = getSes(); var r = await API.accion('cuadreLeer', {}, ses ? ses.token : '');
     v.dias = r && r.dias ? r.dias : {}; v.cierres = r && r.cierres ? r.cierres : null; v.avisoCierres = r && r.avisoCierres ? r.avisoCierres : '';
+    v.gc = r && r.gastosCaja ? r.gastosCaja : {}; v.dtf = r && r.datafonos ? r.datafonos : {}; v.dtfAct = r && r.datafonosAct ? r.datafonosAct : ''; v.avisosCaja = r && r.avisosCaja ? r.avisosCaja : []; v.puede = !!(r && r.puedeAprobar); v.serie = r && r.serieDatafonoPuerta ? r.serieDatafonoPuerta : 'CM621011162';
     var ks = Object.keys(v.dias).sort(); if (!v.dia || !v.dias[v.dia]) v.dia = ks.length ? ks[ks.length - 1] : '';
   } catch (e){
     if (e && e.codigo === 'SESION'){ limpiarSes(); v.cargando = false; S.cargando = false; pintarAcceso(e.message); return; }
@@ -1357,22 +1358,14 @@ function cdrConciliacion(dia, d){
     var et = cdrEfeTickets(g[2]); tT += et; tC += rec;
     filas += '<tr><td>' + g[0] + '</td><td style="text-align:right">' + cdrE(et) + '</td><td style="text-align:right">' + (l.length ? cdrE(rec) : '<span class="sub-txt">sin cierre</span>') + '</td><td style="text-align:right">' + (l.length ? dif(rec - et) : '—') + '</td></tr>';
   });
-  if (!lista.length) return h + '<p class="sub-txt">No hay ningún cierre de caja registrado en la app para esta jornada. Efectivo según los tickets de Ágora: <b>' + cdrE(tT) + '</b>.</p></div>';
+  if (!lista.length) return h + '<p class="sub-txt">No hay ningún cierre de caja registrado en la app para esta jornada. Efectivo según los tickets de Ágora: <b>' + cdrE(tT) + '</b>.</p>' + cdrTarjetaHtml(dia, d, lista) + '</div>';
   filas += '<tr><td><b>Total</b></td><td style="text-align:right"><b>' + cdrE(tT) + '</b></td><td style="text-align:right"><b>' + cdrE(tC) + '</b></td><td style="text-align:right">' + dif(tC - tT) + '</td></tr>';
-  var tarH = '', tarF = '', tTT = 0, tCT = 0, hayTar = false;
-  gr.forEach(function(g){
-    var l = lista.filter(function(x){ return x.g === g[1]; }), ct = 0, hay = false; l.forEach(function(x){ if (x.tar !== undefined){ ct += x.tar; hay = true; } });
-    var et = cdrTarTickets(g[2]); tTT += et; if (hay){ tCT += ct; hayTar = true; }
-    tarF += '<tr><td>' + g[0] + '</td><td style="text-align:right">' + cdrE(et) + '</td><td style="text-align:right">' + (hay ? cdrE(ct) : '<span class="sub-txt">sin dato</span>') + '</td><td style="text-align:right">' + (hay ? dif(ct - et) : '—') + '</td></tr>';
-  });
-  if (hayTar) tarH = '<div style="overflow-x:auto;margin-top:8px"><table class="sim-tabla cdr-t"><thead><tr><th>Tarjeta</th><th style="text-align:right">Tickets Ágora</th><th style="text-align:right">Cierre de datáfono</th><th style="text-align:right">Diferencia</th></tr></thead><tbody>' + tarF +
-    '<tr><td><b>Total</b></td><td style="text-align:right"><b>' + cdrE(tTT) + '</b></td><td style="text-align:right"><b>' + cdrE(tCT) + '</b></td><td style="text-align:right">' + dif(tCT - tTT) + '</td></tr></tbody></table></div>' +
-    '<p class="sub-txt">Tarjeta de los tickets = solo la forma de pago «Tarjeta» (no incluye «Tarjeta Ágora»). El cierre de datáfono es el «total cobrado en tarjeta» que escribe quien hace el cierre.</p>';
+  var tarH = cdrTarjetaHtml(dia, d, lista);
   var con = 0, gas = 0, ret = 0; lista.forEach(function(x){ con += x.contado; gas += x.gastos; ret += x.retiros; });
   h += '<div style="overflow-x:auto"><table class="sim-tabla cdr-t"><thead><tr><th>Dónde se recaudó</th><th style="text-align:right">Efectivo tickets</th><th style="text-align:right">Efectivo cierre de caja</th><th style="text-align:right">Diferencia</th></tr></thead><tbody>' + filas + '</tbody></table></div>' + tarH +
     '<h4 style="margin:12px 0 2px;font-size:15px">Cierres de caja de la jornada</h4>' +
     lista.map(function(x){ return '<div class="cdr-c"><b>' + esc(x.emp || '—') + '</b> · ' + esc(x.turno || '—') + ' · ' + (x.g === 'puerta' ? 'Puerta' : 'Sala y barra') + ' <span class="sub-txt">(' + esc(x.hora) + ')</span>' + (x.dud ? '<div class="sub-txt" style="color:#b42318">⚠ La fecha escrita en este cierre era el ' + esc(T.fmtFecha(x.dud)) + ', que no encaja con cuándo se guardó. Se ha contado en esta jornada por la fecha de guardado: conviene revisarlo.</div>' : '') + '<div class="n"><span>Contado ' + cdrE(x.contado) + '</span><span>Gastos ' + cdrE(x.gastos) + '</span><span>Retiros ' + cdrE(x.retiros) + '</span><span>Efectivo <b>' + cdrE(x.rec) + '</b></span>' + (x.tar !== undefined ? '<span>Tarjeta <b>' + cdrE(x.tar) + '</b></span>' : '') + '</div></div>'; }).join('') +
-    '<p class="sub-txt">Efectivo según cierre de caja = lo contado + los gastos pagados en efectivo + los retiros. Los cierres de <b>Omar</b> y <b>Ricardo</b> se registran en <b>Puerta</b>; los de cualquier otra persona, en <b>Sala y barra</b>. Un cierre guardado antes de las 12:00 cuenta para la jornada anterior.</p></div>';
+    '<p class="sub-txt">Efectivo según cierre de caja = lo contado + los gastos pagados en efectivo + los retiros. Los cierres de <b>Omar</b>, <b>Ricardo</b> y <b>Frank (puerta)</b> se registran en <b>Puerta</b>; los de cualquier otra persona, en <b>Sala y barra</b>. Un cierre guardado antes de las 12:00 cuenta para la jornada anterior.</p></div>';
   return h;
 }
 /* ===== PDF del cuadre de caja (con logo y colores); se genera en el propio navegador ===== */
@@ -1454,17 +1447,23 @@ async function cdrPdf(){
       fe.push(['Total', pe(tET), pe(tEC), sg(tEC - tET)]); ft.push(['Total', pe(tTT), hayT ? pe(tTC) : '-', hayT ? sg(tTC - tTT) : '-']);
       titulo('CONCILIACIÓN DEL EFECTIVO CON EL CIERRE DE CAJA');
       tabla(['Dónde se recaudó', 'Efectivo tickets', 'Efectivo cierre de caja', 'Diferencia'], fe, { totalUlt: true, difCol: 3, cols: { 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' } } });
-      if (hayT){
-        titulo('CONCILIACIÓN DE TARJETA CON EL CIERRE DE DATÁFONO');
-        tabla(['Dónde se cobró', 'Tarjeta tickets', 'Cierre de datáfono', 'Diferencia'], ft, { totalUlt: true, difCol: 3, cols: { 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' } } });
+      var tfP = cdrTarFilas(v.dia, d, lista);
+      if (hayT || cdrDtf(v.dia)){
+        titulo('TARJETA: DECLARADO FRENTE A DATÁFONOS');
+        tabla(['Dónde se cobró', 'Tickets Ágora', 'Declarado', 'Datáfonos', 'Declarado − datáfonos'], tfP.map(function(f){ return [f.n, pe(f.ag), f.dec === null ? 'sin dato' : pe(f.dec), f.dtf === null ? 'sin correo' : pe(f.dtf), f.dec !== null && f.dtf !== null ? sg(f.dec - f.dtf) : '-']; }), { totalUlt: true, difCol: 4, cols: { 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' } } });
       }
       titulo('CIERRES DE CAJA DE LA JORNADA');
       var fc = lista.map(function(x){ return [x.emp || '-', x.turno || '-', x.g === 'puerta' ? 'Puerta' : 'Sala y barra', x.hora, pe(x.contado), pe(x.gastos), pe(x.retiros), pe(x.rec), x.tar !== undefined ? pe(x.tar) : '-']; });
       tabla(['Cierre', 'Turno', 'Lugar', 'Guardado', 'Contado', 'Gastos', 'Retiros', 'Efectivo', 'Tarjeta'], fc, { fs: 8, cols: { 4: { halign: 'right' }, 5: { halign: 'right' }, 6: { halign: 'right' }, 7: { halign: 'right', fontStyle: 'bold' }, 8: { halign: 'right' } } });
+      var gsP = cdrGastosLista(v.dia);
+      if (gsP.length){
+        titulo('GASTOS DE CAJA');
+        tabla(['Cierre', 'Concepto', 'Tipo', 'Empleado', 'Importe', 'Estado'], gsP.map(function(g){ return [g.enc || '-', g.c || '-', GC_TIPO[g.t] || g.t, g.t === 'extra' ? (g.emp || '-') : '-', pe(g.m), GC_EST[g.est] || g.est]; }), { fs: 8, cols: { 4: { halign: 'right' } } });
+      }
       lista.forEach(function(x){ if (x.dud){ if (y > 275){ doc.addPage(); y = 16; } doc.setTextColor(0, 0, 0); doc.setFont('helvetica', 'bold'); doc.setFontSize(8.5); doc.text('AVISO: el cierre de ' + (x.emp || '-') + ' llevaba escrita la fecha ' + T.fmtFecha(x.dud) + ', que no encaja con cuándo se guardó; revisar.', 14, y); y += 5 * k; } });
       if (y > 272){ doc.addPage(); y = 16; }
       doc.setTextColor(GRIS[0], GRIS[1], GRIS[2]); doc.setFont('helvetica', 'normal'); doc.setFontSize(8 * Math.max(k, .85));
-      var nota = doc.splitTextToSize('Efectivo según cierre de caja = lo contado + gastos pagados en efectivo + retiros. Los cierres de Omar y Ricardo se registran en Puerta; los de cualquier otra persona, en Sala y barra. La tarjeta de los tickets es solo la forma de pago «Tarjeta» (no incluye «Tarjeta Ágora»).', 182);
+      var nota = doc.splitTextToSize('Efectivo según cierre de caja = lo contado + gastos pagados en efectivo + retiros. Los cierres de Omar, Ricardo y Frank (puerta) se registran en Puerta; los de cualquier otra persona, en Sala y barra. La tarjeta de los tickets es solo la forma de pago «Tarjeta» (no incluye «Tarjeta Ágora»). Datáfonos = suma de los correos de Comercia Global Payments de cada datáfono (' + (v.serie || 'CM621011162') + ' = puerta).', 182);
       doc.text(nota, 14, y + 2);
     }
     // pie con paginación
@@ -1496,9 +1495,10 @@ function cdrCsvTexto(f, d){
   if (lc.length){
     L.push(['Conciliacion del efectivo', 'Tickets Agora', 'Cierre de caja', 'Diferencia'].map(q).join(';'));
     [['Puerta', 'puerta', d.puerta], ['Sala y barra', 'sb', d.sb]].forEach(function(g){ var r2 = 0; lc.forEach(function(x){ if (x.g === g[1]) r2 += x.rec; }); var e2 = cdrEfeTickets(g[2]); L.push([g[0], n(e2), n(r2), n(r2 - e2)].map(q).join(';')); });
-    L.push(['Conciliacion de tarjeta', 'Tickets Agora', 'Cierre de datafono', 'Diferencia'].map(q).join(';'));
-    [['Puerta', 'puerta', d.puerta], ['Sala y barra', 'sb', d.sb]].forEach(function(g){ var r3 = 0, hay = false; lc.forEach(function(x){ if (x.g === g[1] && x.tar !== undefined){ r3 += x.tar; hay = true; } }); var e3 = cdrTarTickets(g[2]); L.push([g[0], n(e3), hay ? n(r3) : 'sin dato', hay ? n(r3 - e3) : ''].map(q).join(';')); });
+    L.push(['Tarjeta', 'Tickets Agora', 'Declarado', 'Datafonos', 'Declarado - datafonos'].map(q).join(';'));
+    cdrTarFilas(f, d, lc).forEach(function(t){ L.push([t.n, n(t.ag), t.dec === null ? 'sin dato' : n(t.dec), t.dtf === null ? 'sin correo' : n(t.dtf), t.dec !== null && t.dtf !== null ? n(t.dec - t.dtf) : ''].map(q).join(';')); });
     lc.forEach(function(x){ L.push(['Cierre', x.emp, x.turno, x.g === 'puerta' ? 'Puerta' : 'Sala y barra', n(x.contado), n(x.gastos), n(x.retiros), n(x.rec), x.tar !== undefined ? n(x.tar) : ''].map(q).join(';')); });
+    cdrGastosLista(f).forEach(function(g){ L.push(['Gasto de caja', g.enc, g.c, GC_TIPO[g.t] || g.t, g.t === 'extra' ? g.emp : '', n(g.m), GC_EST[g.est] || g.est].map(q).join(';')); });
   }
   return '﻿' + L.join('\r\n');
 }
@@ -1507,6 +1507,126 @@ function cdrCsv(){
   var blob = new Blob([cdrCsvTexto(v.dia, d)], { type: 'text/csv;charset=utf-8' }), a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = 'cuadre_caja_' + v.dia + '.csv';
   document.body.appendChild(a); a.click(); setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 500);
+}
+function cdrDifHtml(x){ return x === 0 ? '<span style="color:#1a7f37">cuadra</span>' : '<b style="color:#b42318">' + (x > 0 ? '+' : '−') + cdrE(Math.abs(x)) + '</b>'; }
+/* Datos de los datáfonos (correos de Comercia Global Payments) de una jornada, o null si todavía no han llegado. */
+function cdrDtf(dia){ var v = S.cdr; return v && v.dtf && v.dtf[dia] ? v.dtf[dia] : null; }
+/* Tarjeta por grupo: lo que dicen los tickets de Ágora, lo que declara el encargado (cierre de datáfono) y lo que dicen los datáfonos. */
+function cdrTarFilas(dia, d, lista){
+  var dt = cdrDtf(dia), out = [], tot = { n: 'Total', ag: 0, dec: null, dtf: dt ? 0 : null, total: true };
+  [['Puerta', 'puerta', d.puerta], ['Sala y barra', 'sb', d.sb]].forEach(function(g){
+    var dec = null; lista.forEach(function(x){ if (x.g === g[1] && x.tar !== undefined) dec = (dec || 0) + x.tar; });
+    var ag = cdrTarTickets(g[2]), df = dt ? ((dt[g[1]] || {}).cent || 0) : null;
+    out.push({ n: g[0], g: g[1], ag: ag, dec: dec, dtf: df });
+    tot.ag += ag; if (dec !== null) tot.dec = (tot.dec || 0) + dec; if (dt) tot.dtf += df;
+  });
+  out.push(tot);
+  return out;
+}
+function cdrTarjetaHtml(dia, d, lista){
+  var dt = cdrDtf(dia), filas = cdrTarFilas(dia, d, lista), v = S.cdr;
+  var celda = function(x, txt){ return x === null ? '<span class="sub-txt">' + txt + '</span>' : cdrE(x); };
+  var h = '<h4 style="margin:14px 0 4px;font-size:15px">Tarjeta: declarado frente a datáfonos</h4><div style="overflow-x:auto"><table class="sim-tabla cdr-t"><thead><tr><th>Tarjeta</th><th style="text-align:right">Tickets Ágora</th><th style="text-align:right">Declarado en el cierre</th><th style="text-align:right">Datáfonos (correo)</th><th style="text-align:right">Declarado − datáfonos</th></tr></thead><tbody>' +
+    filas.map(function(f){ var b = f.total ? ['<b>', '</b>'] : ['', ''];
+      return '<tr><td>' + b[0] + f.n + b[1] + '</td><td style="text-align:right">' + b[0] + cdrE(f.ag) + b[1] + '</td><td style="text-align:right">' + b[0] + celda(f.dec, 'sin dato') + b[1] + '</td><td style="text-align:right">' + b[0] + celda(f.dtf, 'sin correo') + b[1] + '</td><td style="text-align:right">' + (f.dec !== null && f.dtf !== null ? cdrDifHtml(f.dec - f.dtf) : '—') + '</td></tr>'; }).join('') +
+    '</tbody></table></div>';
+  if (dt){
+    var term = Object.keys(dt.term || {}).sort(function(a, b){ return (dt.term[a].g === 'puerta' ? 0 : 1) - (dt.term[b].g === 'puerta' ? 0 : 1) || a.localeCompare(b); });
+    if (term.length) h += '<p class="sub-txt" style="margin:6px 0 0">Datáfonos: ' + term.map(function(s){ var t = dt.term[s]; return '<b>' + esc(s) + '</b> (' + (t.g === 'puerta' ? 'puerta' : 'sala y barra') + ') ' + cdrE(t.cent) + (t.ops === 0 ? ' · sin operaciones' : '') + (t.ult ? ' · correo del ' + esc(t.ult) : '') + (t.cierre !== null && t.cierre !== undefined && t.cierre !== t.cent ? ' · <span style="color:#b42318">el ticket de cierre del datáfono dice ' + cdrE(t.cierre) + '</span>' : ''); }).join('; ') + '.</p>';
+    (dt.avisos || []).forEach(function(a){ h += '<div class="aviso warn" style="margin-top:6px">' + esc(a) + '</div>'; });
+  } else h += '<p class="sub-txt" style="margin:6px 0 0">Todavía no han llegado los datos de los datáfonos de esta jornada. Los manda cada mañana el script de la cuenta direccion@noldian.com, que lee los correos de Comercia Global Payments.</p>';
+  h += '<p class="sub-txt">Declarado = el «total cobrado en tarjeta» que escribe quien hace el cierre. Datáfonos = la suma del «importe total» de los correos diarios de Comercia Global Payments («Ticket electrónico Día …») de esa fecha; el datáfono ' + esc((v && v.serie) || 'CM621011162') + ' es de puerta y el resto, de sala y barra. Tickets Ágora = solo la forma de pago «Tarjeta» (no incluye «Tarjeta Ágora»).</p>';
+  return h;
+}
+
+/* ---------- Gastos de caja: tipo, empleado y paso a Yurest con aprobación ---------- */
+var GC_EST = { pendiente: 'Pendiente de revisar', aprobado: 'Aprobado · falta pasarlo a Yurest', registrado: 'Registrado en Yurest', rechazado: 'Rechazado (no va a Yurest)' };
+var GC_TIPO = { general: 'Gasto general', extra: 'Pago extra a empleado', '': 'Sin indicar' };
+/* Gastos de los cierres de una jornada, con lo que Jorge haya corregido o aprobado. */
+function cdrGastosLista(dia){
+  var v = S.cdr, lista = v && v.cierres && v.cierres[dia] ? v.cierres[dia] : [], gc = (v && v.gc) || {}, out = [];
+  lista.forEach(function(x){
+    (x.gd || []).forEach(function(g){
+      if (!x.n) return;
+      var k = x.n + '#' + g.i, ov = gc[k] || {};
+      out.push({ k: k, enc: x.emp, lugar: x.g, c: g.c, m: g.m, t: ov.tipo || g.t || '', emp: ov.empleado !== undefined ? ov.empleado : g.emp, aut: g.aut, f: g.f,
+        est: ov.estado || 'pendiente', por: ov.por || '', cuando: ov.cuando || '', corr: !!((ov.tipo && ov.tipo !== g.t) || (ov.empleado !== undefined && ov.empleado !== g.emp)) });
+    });
+  });
+  return out;
+}
+/* Si el gasto no está completo para aprobarlo, el motivo; si está bien, ''. */
+function cdrGastoFalta(g){ if (!g.t) return 'Falta el tipo de gasto.'; if (g.t === 'extra' && !String(g.emp || '').trim()) return 'Falta el empleado del pago extra.'; return ''; }
+function cdrGastosHtml(dia){
+  var v = S.cdr, gs = cdrGastosLista(dia), lista = v.cierres && v.cierres[dia] ? v.cierres[dia] : [], puede = !!v.puede;
+  var h = '<div class="bloque" style="margin-top:14px"><h3 style="margin:0 0 4px;font-size:17px">Gastos de caja de la jornada</h3>';
+  (v.avisosCaja || []).forEach(function(a){ h += '<div class="aviso err" role="alert">' + esc(a) + '</div>'; });
+  if (v.gcError) h += '<div class="aviso err" role="alert">' + esc(v.gcError) + '</div>';
+  var aprob = Object.keys(v.gc || {}).filter(function(k){ return v.gc[k].estado === 'aprobado'; });
+  if (aprob.length){
+    var dias = {}; aprob.forEach(function(k){ dias[k.slice(0, 10)] = 1; });
+    h += '<div class="aviso info">' + aprob.length + ' ' + plural(aprob.length, 'gasto aprobado está', 'gastos aprobados están') + ' pendiente' + (aprob.length === 1 ? '' : 's') + ' de pasar a Yurest (cierres del ' + Object.keys(dias).sort().map(function(f){ return T.fmtFecha(f); }).join(', ') + ').</div>';
+  }
+  if (!lista.length) return h + '<p class="sub-txt">No hay cierres de caja en esta jornada.</p></div>';
+  var totCierres = 0; lista.forEach(function(x){ totCierres += x.gastos || 0; });
+  if (!gs.length) return h + '<p class="sub-txt">' + (totCierres ? 'Los cierres suman ' + cdrE(totCierres) + ' de gastos, pero no traen el detalle (cierres guardados antes de actualizar el servicio).' : 'Sin gastos pagados de caja en esta jornada.') + '</p></div>';
+  var bloq = v.gcBusy ? ' disabled' : '';
+  h += '<div style="overflow-x:auto"><table class="sim-tabla"><thead><tr><th>Cierre</th><th>Concepto</th><th>Tipo</th><th>Empleado</th><th>Autorizó</th><th style="text-align:right">Importe</th><th>Estado</th>' + (puede ? '<th></th>' : '') + '</tr></thead><tbody>';
+  var sGen = 0, sExt = 0, sSin = 0, porEmp = {}, sum = 0;
+  gs.forEach(function(g){
+    sum += g.m; if (g.est !== 'rechazado'){ if (g.t === 'general') sGen += g.m; else if (g.t === 'extra'){ sExt += g.m; var e = g.emp || '(sin nombre)'; porEmp[e] = (porEmp[e] || 0) + g.m; } else sSin += g.m; }
+    var editable = puede && (g.est === 'pendiente' || g.est === 'aprobado');
+    var tipo = editable ? '<select class="campo" data-f="gc-tipo" data-k="' + esc(g.k) + '"' + bloq + '>' + (g.t ? '' : '<option value="" selected>Sin indicar</option>') + '<option value="general"' + (g.t === 'general' ? ' selected' : '') + '>Gasto general</option><option value="extra"' + (g.t === 'extra' ? ' selected' : '') + '>Pago extra a empleado</option></select>' : esc(GC_TIPO[g.t] || g.t);
+    var emp = g.t !== 'extra' ? '—' : (editable ? '<input class="campo" type="text" data-f="gc-emp" data-k="' + esc(g.k) + '" value="' + esc(g.emp || '') + '" placeholder="Nombre y apellido"' + bloq + '>' : esc(g.emp || '—'));
+    var bot = '';
+    if (puede){
+      var b = function(est, txt){ return '<button type="button" class="btn claro" style="padding:4px 8px;margin:2px" data-act="gc-marcar" data-k="' + esc(g.k) + '" data-v="' + est + '"' + bloq + '>' + txt + '</button>'; };
+      if (g.est === 'pendiente') bot = b('aprobado', 'Aprobar') + b('rechazado', 'Rechazar');
+      else if (g.est === 'aprobado') bot = b('registrado', 'Ya está en Yurest') + b('pendiente', 'Volver a pendiente');
+      else if (g.est === 'registrado') bot = b('aprobado', 'Deshacer');
+      else bot = b('pendiente', 'Volver a pendiente');
+    }
+    var color = g.est === 'registrado' ? '#1a7f37' : g.est === 'rechazado' ? '#6b6b6b' : g.est === 'aprobado' ? '#9a6700' : '#b42318';
+    h += '<tr><td>' + esc(g.enc || '—') + '</td><td>' + esc(g.c || '(sin concepto)') + (g.f ? ' <span class="sub-txt">· con foto</span>' : '') + '</td><td>' + tipo + (g.corr ? '<br><span class="sub-txt">corregido</span>' : '') + '</td><td>' + emp + '</td><td>' + esc(g.aut || '—') + '</td><td style="text-align:right">' + cdrE(g.m) + '</td><td><span style="color:' + color + ';font-weight:600">' + esc(GC_EST[g.est] || g.est) + '</span>' + (g.por && g.est !== 'pendiente' ? '<br><span class="sub-txt">' + esc(g.por) + '</span>' : '') + '</td>' + (puede ? '<td style="white-space:nowrap">' + bot + '</td>' : '') + '</tr>';
+  });
+  h += '<tr><td colspan="5"><b>Total</b></td><td style="text-align:right"><b>' + cdrE(sum) + '</b></td><td colspan="' + (puede ? 2 : 1) + '"></td></tr></tbody></table></div>';
+  if (sum !== totCierres) h += '<div class="aviso warn">La suma del detalle (' + cdrE(sum) + ') no coincide con el total de gastos de los cierres (' + cdrE(totCierres) + '): revisa los cierres de esta jornada.</div>';
+  h += '<p class="sub-txt" style="margin:6px 0 0">Para Yurest (sin los rechazados): gasto general <b>' + cdrE(sGen) + '</b> · pagos extra a empleados <b>' + cdrE(sExt) + '</b>' + (Object.keys(porEmp).length ? ' (' + Object.keys(porEmp).sort().map(function(e){ return esc(e) + ' ' + cdrE(porEmp[e]); }).join(', ') + ')' : '') + (sSin ? ' · <span style="color:#b42318">sin tipo ' + cdrE(sSin) + '</span>' : '') + '.</p>';
+  if (puede){
+    var pend = gs.filter(function(g){ return g.est === 'pendiente' && !cdrGastoFalta(g); }).length;
+    if (pend) h += '<p><button type="button" class="btn" data-act="gc-todos" data-v="' + esc(dia) + '"' + bloq + '>Aprobar los ' + pend + ' pendientes completos de esta jornada</button></p>';
+    h += '<p class="sub-txt">Aprobar = das el «sí» para pasarlo a Yurest: el gasto general va a Gastos generales y el pago extra, al gasto de personal del empleado. Cuando esté dado de alta en Yurest, pulsa «Ya está en Yurest».</p>';
+  } else h += '<p class="sub-txt">Solo Jorge puede aprobar los gastos o corregir su tipo.</p>';
+  return h + '</div>';
+}
+async function gcMarcar(claves, estado, extra){
+  var v = S.cdr; if (!v || v.gcBusy || !claves.length) return;
+  var y = window.pageYOffset; v.gcBusy = true; v.gcError = ''; pintarPag(); window.scrollTo(0, y);
+  try {
+    var ses = getSes(); var r = await API.accion('gastosCajaMarcar', Object.assign({ claves: claves, estado: estado }, extra || {}), ses ? ses.token : '');
+    if (r && r.gastosCaja) v.gc = r.gastosCaja;
+  } catch (e){
+    if (e && e.codigo === 'SESION'){ limpiarSes(); v.gcBusy = false; pintarAcceso(e.message); return; }
+    v.gcError = 'No se ha podido guardar: ' + (e && e.message ? e.message : String(e));
+  }
+  v.gcBusy = false; y = window.pageYOffset; pintarPag(); window.scrollTo(0, y);
+}
+function gcBuscar(k){ var v = S.cdr; return v ? cdrGastosLista(v.dia).filter(function(g){ return g.k === k; })[0] : null; }
+function gcAccion(act, val, k){
+  var v = S.cdr; if (!v) return;
+  if (act === 'gc-marcar'){
+    var g = gcBuscar(k); if (!g) return;
+    if (val === 'aprobado' && g.est === 'pendiente'){ var falta = cdrGastoFalta(g); if (falta){ v.gcError = falta + ' Corrígelo en la tabla antes de aprobarlo.'; var y = window.pageYOffset; pintarPag(); window.scrollTo(0, y); return; } }
+    gcMarcar([k], val);
+  } else if (act === 'gc-todos'){
+    var ks = cdrGastosLista(val).filter(function(x){ return x.est === 'pendiente' && !cdrGastoFalta(x); }).map(function(x){ return x.k; });
+    gcMarcar(ks, 'aprobado');
+  }
+}
+function gcCambio(f, t){
+  var g = gcBuscar(t.dataset.k); if (!g) return;
+  if (f === 'gc-tipo') gcMarcar([g.k], g.est, t.value === 'extra' ? { tipo: 'extra' } : t.value === 'general' ? { tipo: 'general', empleado: '' } : { tipo: '' });
+  else if (f === 'gc-emp'){ var n = String(t.value || '').replace(/\s+/g, ' ').trim(); if (n !== (g.emp || '')) gcMarcar([g.k], g.est, { empleado: n }); }
 }
 function vistaCuadre(){
   if (!S.cdr){ S.cdr = cdrIni(); setTimeout(cdrCargar, 0); }
@@ -1523,6 +1643,7 @@ function vistaCuadre(){
   h += '<h3 style="margin:16px 0 2px;font-size:17px">' + esc(T.fmtFecha(v.dia)) + '</h3>';
   h += cdrBloque('Ventas total', d.total, cdrGastosDia(v.dia)) + cdrBloque('Ventas de puerta', d.puerta) + cdrBloque('Ventas de sala y barra', d.sb);
   h += cdrConciliacion(v.dia, d);
+  h += cdrGastosHtml(v.dia);
   h += '<p><button type="button" class="btn" data-act="cdr-pdf">Descargar PDF</button> <button type="button" class="btn claro" data-act="cdr-csv">Descargar para Excel (CSV)</button></p></section>';
   return h;
 }
@@ -2245,6 +2366,7 @@ function actuar(act, v, k){
     case 'tur-recargar': if (S.tur){ S.tur.error = ''; } turCargar(S.tur && S.tur.sel); return;
     case 'tur-ant': case 'tur-sig': if (S.tur && S.tur.semanas){ var ks3 = S.tur.semanas, j3 = ks3.indexOf(S.tur.sel) + (act === 'tur-sig' ? 1 : -1); if (j3 >= 0 && j3 < ks3.length) turCargar(ks3[j3]); } return;
     case 'cdr-csv': cdrCsv(); return;
+    case 'gc-marcar': case 'gc-todos': gcAccion(act, v, k); return;
     case 'cdr-pdf': cdrPdf(); return;
     case 'cdr-recargar': if (S.cdr){ S.cdr.error = ''; } cdrCargar(); return;
     case 'cdr-ant': case 'cdr-sig': if (S.cdr && S.cdr.dias){ var ks2 = Object.keys(S.cdr.dias).sort(), j = ks2.indexOf(S.cdr.dia) + (act === 'cdr-sig' ? 1 : -1); if (j >= 0 && j < ks2.length){ S.cdr.dia = ks2[j]; pintarPag(); } } return;
@@ -2271,6 +2393,7 @@ document.addEventListener('change', function(ev){
   if (f.indexOf('sim-') === 0){ simCambio(t, f); return; }
   if (f === 'gst-mes'){ if (!S.gst) S.gst = gstIni(); S.gst.mes = t.value; S.gst.datos = null; S.gst.error = ''; var y1 = window.pageYOffset; pintarPag(); window.scrollTo(0, y1); return; }
   if (f === 'tur-sem'){ if (S.tur && t.value) turCargar(t.value); return; }
+  if (f === 'gc-tipo' || f === 'gc-emp'){ gcCambio(f, t); return; }
   if (f === 'cdr-dia'){ if (S.cdr){ S.cdr.dia = t.value; var y1 = window.pageYOffset; pintarPag(); window.scrollTo(0, y1); } return; }
   if (f === 'svs-desde' || f === 'svs-hasta'){ if (!S.svs) S.svs = svsIni(); S.svs[f === 'svs-desde' ? 'desde' : 'hasta'] = t.value; S.svs.datos = null; S.svs.error = ''; var y0 = window.pageYOffset; pintarPag(); window.scrollTo(0, y0); return; }
   if (f === 'periodo'){ S.anchor = t.value; }
