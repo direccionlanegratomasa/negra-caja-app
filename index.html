@@ -377,6 +377,10 @@ const RETIROS_FIELDS = [
   {key:'persona', label:'Quién realizó el retiro', type:'select', options:RETIRO_PERSONAS},
   {key:'motivo', label:'Motivo', type:'text'}
 ];
+// Fotos de los tickets de cierre de los datáfonos: se guardan como «<id>_gasto90.txt» … «_gasto98.txt»
+// (nombre que el servicio ya acepta para fotos; los gastos normales usan gasto0, gasto1…).
+const DTF_MAX_FOTOS = 9;
+const DTF_FOTO_BASE = 90;
 const TIPO_GENERAL = 'Gasto general';
 const TIPO_EXTRA = 'Pago extra a empleado';
 const TIPOS_GASTO = [TIPO_GENERAL, TIPO_EXTRA];
@@ -420,6 +424,7 @@ function emptyForm(){
     denom: {},
     observaciones: '',
     totalTarjeta: '',
+    datafonoFotos: [],
     fotoDataUrl: ''
   };
 }
@@ -468,6 +473,7 @@ async function ensureEntryPhotos(e){
   let todo = true;
   const leer = async (ruta)=>{ try{ const j = await pedirHist('cajaFotoLeer', { ruta }); return j.dataUrl || ''; }catch(err){ todo = false; return ''; } };
   if(e.fotoKey && !e.fotoDataUrl) e.fotoDataUrl = await leer(e.fotoKey);
+  if((e.datafonoFotoKeys || []).length && !e.datafonoFotos){ e.datafonoFotos = []; for(const k of e.datafonoFotoKeys){ const u = await leer(k); if(u) e.datafonoFotos.push(u); } }
   for(const g of (e.gastos || [])){
     if(g.fotoKey && !g.foto) g.foto = await leer(g.fotoKey);
   }
@@ -767,6 +773,18 @@ function renderNuevo(app){
           <label>Total cobrado en tarjeta</label>
           <input type="number" inputmode="decimal" id="f-tarjeta" placeholder="0.00" value="${f.totalTarjeta}" onfocus="this.select()">
         </div>
+        <div class="field" style="margin:14px 0 0">
+          <label>Fotos de los tickets de cierre de los datáfonos (obligatorio)</label>
+          <div class="photo-instruction">Haz una foto del ticket de cierre de <b>cada datáfono</b> que hayas cerrado, con el importe total y el número de serie legibles. Si no hubo cobros, la foto del ticket de cierre a cero.</div>
+          <div class="photo-box">
+            ${(f.datafonoFotos||[]).map((u,i)=>`<div style="display:inline-block;margin:0 8px 8px 0;text-align:center;vertical-align:top"><img src="${u}" style="max-width:120px;max-height:160px;border-radius:6px;display:block"><button type="button" class="btn-del" data-dtf-quitar="${i}" style="margin-top:4px">Quitar</button></div>`).join('')}
+            ${(f.datafonoFotos||[]).length ? `<div class="hint">${f.datafonoFotos.length} ${f.datafonoFotos.length===1?'foto adjunta':'fotos adjuntas'}</div>` : '<div class="photo-required">Obligatoria: falta la foto del cierre del datáfono</div>'}
+            <div style="margin-top:10px">
+              <input type="file" accept="image/*" capture="environment" id="f-dtf-foto" style="display:none">
+              ${(f.datafonoFotos||[]).length < DTF_MAX_FOTOS ? `<button class="photo-btn" id="btn-dtf-foto" type="button">${(f.datafonoFotos||[]).length ? 'Añadir otra foto (otro datáfono)' : 'Tomar / subir foto'}</button>` : ''}
+            </div>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -816,6 +834,12 @@ function renderNuevo(app){
   byId('f-tarjeta').oninput = e=>{ f.totalTarjeta = e.target.value; };
   byId('f-obs').oninput = e=>{ f.observaciones = e.target.value; };
   byId('btn-foto').onclick = ()=> byId('f-foto').click();
+  if(byId('btn-dtf-foto')) byId('btn-dtf-foto').onclick = ()=> byId('f-dtf-foto').click();
+  byId('f-dtf-foto').onchange = ev=>{
+    const file = ev.target.files[0]; if(!file) return;
+    compressImageFile(file, 1100, 0.65, dataUrl=>{ (state.form.datafonoFotos = state.form.datafonoFotos || []).push(dataUrl); render(); });
+  };
+  document.querySelectorAll('[data-dtf-quitar]').forEach(b=>{ b.onclick = ()=>{ state.form.datafonoFotos.splice(Number(b.dataset.dtfQuitar), 1); render(); }; });
   byId('f-foto').onchange = handlePhoto;
 
   byId('btn-guardar').onclick = handleGuardar;
@@ -1026,6 +1050,7 @@ async function handleGuardar(){
   const f = state.form;
   if(!f.empleado){ showNotice('Falta información', 'Selecciona el empleado que realiza el cierre.'); return; }
   if(f.totalTarjeta === '' || f.totalTarjeta === null || f.totalTarjeta === undefined || isNaN(Number(String(f.totalTarjeta).replace(',','.')))){ showNotice('Falta información', 'Escribe el total cobrado en tarjeta que indica el cierre del datáfono (si no hubo cobros con tarjeta, escribe 0).'); const t = byId('f-tarjeta'); if(t) t.focus(); return; }
+  if(!(f.datafonoFotos || []).length){ showNotice('Falta la foto del datáfono', 'Haz la foto del ticket de cierre de cada datáfono (apartado 7). Es obligatoria, también si no hubo cobros con tarjeta.'); return; }
   for(let i = 0; i < (f.gastos || []).length; i++){
     const g = f.gastos[i];
     if(!g.tipo){ showNotice('Falta información', `Gasto ${i+1}: elige el tipo de gasto (gasto general o pago extra a un empleado).`); return; }
@@ -1053,6 +1078,13 @@ async function guardarCierreDefinitivo(f, c){
     entry.fotoKey = fotoPath;
   }
   delete entry.fotoDataUrl;
+
+  entry.datafonoFotoKeys = (entry.datafonoFotos || []).slice(0, DTF_MAX_FOTOS).map((u, i)=>{
+    const fotoPath = `${GH_DIR}/${uniqueId}_gasto${DTF_FOTO_BASE + i}.txt`;
+    photoJobs.push({ path: fotoPath, dataUrl: u });
+    return fotoPath;
+  });
+  delete entry.datafonoFotos;
 
   entry.gastos = entry.gastos.map((g, idx)=>{
     if(g.foto){
@@ -1408,6 +1440,7 @@ function renderModal(app){
       ${(e.gastos&&e.gastos.length) ? detailBlock('Gastos', e.gastos, GASTOS_FIELDS) : ''}
       ${(e.retiros&&e.retiros.length) ? detailBlock('Retiros', e.retiros, RETIROS_FIELDS) : ''}
       ${e.observaciones ? `<div class="card"><div class="card-head"><span class="card-num">i</span>Observaciones</div><div class="card-body">${esc(e.observaciones)}</div></div>` : ''}
+      ${(e.datafonoFotos||[]).length ? `<div class="card"><div class="card-head"><span class="card-num">i</span>Cierre de datáfonos</div><div class="card-body">${e.datafonoFotos.map(u=>`<img src="${u}" style="width:100%;border-radius:8px;margin-bottom:8px">`).join('')}</div></div>` : ''}
       ${e.fotoDataUrl ? `<div class="card"><div class="card-head"><span class="card-num">i</span>Foto del efectivo</div><div class="card-body"><img src="${e.fotoDataUrl}" style="width:100%;border-radius:8px"></div></div>` : ''}
       <button class="btn-print" id="btn-print-modal" type="button">Imprimir / Guardar PDF</button>
       <button class="modal-close" id="modal-close" type="button">Cerrar</button>
@@ -1621,6 +1654,7 @@ function rutasDeCierre(e){
   const r = [];
   if(e.__ghPath) r.push(e.__ghPath);
   if(e.fotoKey) r.push(e.fotoKey);
+  (e.datafonoFotoKeys || []).forEach(k=> r.push(k));
   (e.gastos || []).forEach(g=>{ if(g.fotoKey) r.push(g.fotoKey); });
   return r;
 }
