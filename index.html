@@ -774,11 +774,11 @@ function renderNuevo(app){
           <input type="number" inputmode="decimal" id="f-tarjeta" placeholder="0.00" value="${f.totalTarjeta}" onfocus="this.select()">
         </div>
         <div class="field" style="margin:14px 0 0">
-          <label>Fotos de los tickets de cierre de los datáfonos (obligatorio)</label>
+          <label>Fotos de los tickets de cierre de los datáfonos (opcional)</label>
           <div class="photo-instruction">Haz una foto del ticket de cierre de <b>cada datáfono</b> que hayas cerrado, con el importe total y el número de serie legibles. Si no hubo cobros, la foto del ticket de cierre a cero.</div>
           <div class="photo-box">
             ${(f.datafonoFotos||[]).map((u,i)=>`<div style="display:inline-block;margin:0 8px 8px 0;text-align:center;vertical-align:top"><img src="${u}" style="max-width:120px;max-height:160px;border-radius:6px;display:block"><button type="button" class="btn-del" data-dtf-quitar="${i}" style="margin-top:4px">Quitar</button></div>`).join('')}
-            ${(f.datafonoFotos||[]).length ? `<div class="hint">${f.datafonoFotos.length} ${f.datafonoFotos.length===1?'foto adjunta':'fotos adjuntas'}</div>` : '<div class="photo-required">Obligatoria: falta la foto del cierre del datáfono</div>'}
+            ${(f.datafonoFotos||[]).length ? `<div class="hint">${f.datafonoFotos.length} ${f.datafonoFotos.length===1?'foto adjunta':'fotos adjuntas'}</div>` : ''}
             <div style="margin-top:10px">
               <input type="file" accept="image/*" capture="environment" id="f-dtf-foto" style="display:none">
               ${(f.datafonoFotos||[]).length < DTF_MAX_FOTOS ? `<button class="photo-btn" id="btn-dtf-foto" type="button">${(f.datafonoFotos||[]).length ? 'Añadir otra foto (otro datáfono)' : 'Tomar / subir foto'}</button>` : ''}
@@ -1050,7 +1050,6 @@ async function handleGuardar(){
   const f = state.form;
   if(!f.empleado){ showNotice('Falta información', 'Selecciona el empleado que realiza el cierre.'); return; }
   if(f.totalTarjeta === '' || f.totalTarjeta === null || f.totalTarjeta === undefined || isNaN(Number(String(f.totalTarjeta).replace(',','.')))){ showNotice('Falta información', 'Escribe el total cobrado en tarjeta que indica el cierre del datáfono (si no hubo cobros con tarjeta, escribe 0).'); const t = byId('f-tarjeta'); if(t) t.focus(); return; }
-  if(!(f.datafonoFotos || []).length){ showNotice('Falta la foto del datáfono', 'Haz la foto del ticket de cierre de cada datáfono (apartado 7). Es obligatoria, también si no hubo cobros con tarjeta.'); return; }
   for(let i = 0; i < (f.gastos || []).length; i++){
     const g = f.gastos[i];
     if(!g.tipo){ showNotice('Falta información', `Gasto ${i+1}: elige el tipo de gasto (gasto general o pago extra a un empleado).`); return; }
