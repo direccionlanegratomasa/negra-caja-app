@@ -110,6 +110,14 @@ label{ display:block; font-weight:700; font-size:16px; margin:0 0 6px; }
 .pases{ list-style:none; margin:0 0 6px; padding:0; }
 .pases li{ display:flex; justify-content:space-between; border-bottom:1px solid var(--linea); padding:5px 0; font-size:17px; }
 .pases em{ color:var(--ladrillo); font-style:normal; font-weight:700; }
+.pases li{ align-items:center; gap:10px; }
+.pases small{ display:block; font-size:13px; color:var(--suave); }
+.pases .der{ display:flex; align-items:center; gap:10px; white-space:nowrap; }
+.pases li.corr{ flex-wrap:wrap; justify-content:flex-start; align-items:flex-end; background:var(--pista); border:2px solid var(--tinta); border-radius:10px; padding:10px 12px; margin:6px 0; }
+.corr label{ font-weight:700; font-size:15px; }
+.corr .hora-sel{ display:block; min-width:170px; margin-top:4px; }
+.corr-bot{ display:flex; gap:12px; align-items:center; }
+.corr-bot .btn{ width:auto; }
 .gr-bot{ display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-top:8px; }
 .gr-bot .llego{ flex:1 1 220px; }
 .llego.fin{ background:var(--tinta); color:var(--amarillo); }
@@ -141,6 +149,7 @@ var DIAS = ['domingo','lunes','martes','miércoles','jueves','viernes','sábado'
 function estadoInicial(turnos){ return { token: '', paso: 'acceso', msg: null, cargando: false, dia: '', fecha: '', hora: '', turnos: turnos || ['17:00','21:30','00:30'], personas: [], marcas: {}, grupos: [], gruposTurno: {}, pases: {}, cierre: null, cfg: { min: 3, max: 4, sesion: 180 }, quitarMin: 10, jefeListo: true, turno: '', vista: 'llegadas', q: '', enCurso: {}, enviando: false, gSel: {}, ok: '' }; }
 var MIN_PASES = 2;            // 2, 3 o 4 pases es normal
 var MIN_ACTUACION = 90;       // minutos: del inicio del 1.er pase al final del último (1 h 30)
+var CORREGIR_MIN = 10;        // minutos que el técnico puede corregir el inicio o el fin de un pase (olvidó empezar o parar)
 var S = estadoInicial();
 var TICK = null, RELOJ = null;
 /* Cambios recién guardados (llegadas y pases). Justo después de guardar, el servicio a veces lee todavía la versión
@@ -158,7 +167,7 @@ function leerSesion(){ try { var v = JSON.parse(localStorage.getItem(CLAVE_SESIO
 function leerRecientes(){ try { var l = JSON.parse(localStorage.getItem(CLAVE_RECIENTES) || '[]'); return Array.isArray(l) ? l.filter(function(x){ return x && x.hasta > Date.now(); }) : []; } catch (e){ return []; } }
 function guardarRecientes(l){ try { if (l.length) localStorage.setItem(CLAVE_RECIENTES, JSON.stringify(l)); else localStorage.removeItem(CLAVE_RECIENTES); } catch (e){} }
 function anotarReciente(x){ var l = leerRecientes().filter(function(y){ return y.k !== x.k; }); x.hasta = Date.now() + VIGENCIA_RECIENTE; l.push(x); guardarRecientes(l); GEN++; }
-function avancePase(P){ var p = (P && P.p) || [], u = p[p.length - 1]; return (P && P.s ? 1000 : 0) + p.length * 2 + (u && u.f ? 1 : 0); }
+function avancePase(P){ var p = (P && P.p) || [], u = p[p.length - 1]; return (P && P.s ? 1000 : 0) + p.length * 2 + (u && u.f ? 1 : 0) + ((P && P.v) || 0) / 1000; }
 function mezclarRecientes(){
   var l = leerRecientes(); guardarRecientes(l);
   l.forEach(function(x){
@@ -284,11 +293,35 @@ function incidenciasAuto(){
   });
   return l;
 }
+/* Horas que se pueden elegir: hasta CORREGIR_MIN minutos respecto a la que puso el sistema, sin pisar los pases vecinos ni pasar de ahora. */
+function deMinutos(m){ m = m % 1440; return pad(Math.floor(m / 60)) + ':' + pad(m % 60); }
+function opcionesHora(P, i, campo){
+  var p = P.p, x = p[i], o = minutos(x['o' + campo] || x[campo]), min = o - CORREGIR_MIN, max = Math.min(o + CORREGIR_MIN, Math.max(minutos(horaAhora()), minutos(x[campo]))), l = [];
+  if (campo === 'i' && p[i - 1] && p[i - 1].f) min = Math.max(min, minutos(p[i - 1].f));
+  if (campo === 'f' && p[i + 1]) max = Math.min(max, minutos(p[i + 1].i));
+  if (campo === 'f' && P.s) max = Math.min(max, minutos(P.s.h));
+  for (var m = min; m <= max; m++) l.push(deMinutos(m));
+  return l;
+}
+function selectorHora(P, i, campo, etiqueta){
+  var x = P.p[i], o = x['o' + campo] || x[campo], v = S.corr[campo] || x[campo];
+  return '<label>' + etiqueta + '<select class="grupo hora-sel" id="corr-' + campo + '" data-corr="' + campo + '">' + opcionesHora(P, i, campo).map(function(h){
+    return '<option value="' + h + '"' + (h === v ? ' selected' : '') + '>' + h + (h === o ? ' (sistema)' : '') + '</option>'; }).join('') + '</select></label>';
+}
+function filaPase(t, g, p, i, ocupado){
+  var x = p[i], C = S.corr, abierta = !cerrado() && C && C.t === t && C.g === g && C.n === i + 1, at = ' data-t="' + esc(t) + '" data-g="' + esc(g) + '" data-n="' + (i + 1) + '"';
+  var ori = []; if (x.oi) ori.push('inicio ' + x.oi); if (x.of) ori.push('fin ' + x.of);
+  var h = '<li><span>Pase ' + (i + 1) + (ori.length ? '<small>Corregido. El sistema marcó: ' + esc(ori.join(', ')) + '</small>' : '') + '</span><span class="der"><b>' + esc(x.i) + ' – ' + (x.f ? esc(x.f) : '<em>en curso</em>') + '</b>' +
+    (cerrado() || abierta ? '' : '<button type="button" class="btn chico" data-act="corregir"' + at + (ocupado ? ' disabled' : '') + ' aria-label="Corregir el pase ' + (i + 1) + ' de ' + esc(g) + '">Corregir</button>') + '</span></li>';
+  if (abierta) h += '<li class="corr">' + selectorHora(paseDe(t, g), i, 'i', 'Empezó') + (x.f ? selectorHora(paseDe(t, g), i, 'f', 'Terminó') : '<span class="ayuda">Para corregir el final, pulsa antes «Termina pase».</span>') +
+    '<div class="corr-bot"><button type="button" class="btn" data-act="corr-guardar"' + at + (ocupado ? ' disabled' : '') + '>Guardar</button><button type="button" class="btn chico" data-act="corr-no">Cancelar</button></div></li>';
+  return h;
+}
 function tarjetaGrupo(t, g){
   var P = paseDe(t, g), p = P.p || [], ult = p[p.length - 1], abierto = !!(ult && !ult.f), k = 'p|' + t + '|' + g, ocupado = !!S.enCurso[k];
   var r = resumen(P, !P.s && p.length > 0), h = '<li class="gr' + (P.s ? ' salido' : '') + '"><div class="gr-cab"><b>' + esc(g) + '</b><span>' +
     (P.s ? 'Salió a las ' + esc(P.s.h) : p.length + ' de ' + S.cfg.min + '–' + S.cfg.max + ' pases') + '</span></div>';
-  if (p.length) h += '<ol class="pases">' + p.map(function(x, i){ return '<li><span>Pase ' + (i + 1) + '</span><b>' + esc(x.i) + ' – ' + (x.f ? esc(x.f) : '<em>en curso</em>') + '</b></li>'; }).join('') + '</ol>';
+  if (p.length) h += '<ol class="pases">' + p.map(function(x, i){ return filaPase(t, g, p, i, ocupado); }).join('') + '</ol>';
   else h += '<p class="ayuda">Todavía no ha empezado ningún pase.</p>';
   if (p.length) h += '<p class="ayuda">Tiempo tocando: ' + durTexto(r.trabajo) + (r.actuacion !== null ? ' · actuación: ' + durTexto(r.actuacion) + ' (mínimo ' + durTexto(MIN_ACTUACION) + ')' : '') + '</p>';
   r.avisos.forEach(function(a){ h += '<p class="msg aviso chico-msg">' + esc(a) + '</p>'; });
@@ -303,7 +336,7 @@ function tarjetaGrupo(t, g){
 }
 function vistaPases(){
   var gs = gruposDelTurno(S.turno), h = '<section class="caja"><div class="resumen"><b>Pases · turno ' + esc(S.turno) + '</b><span>' + gs.length + (gs.length === 1 ? ' grupo' : ' grupos') + '</span></div>';
-  h += '<p class="ayuda nota">Pulsa al empezar y al terminar cada pase. La hora la pone el sistema. Cada grupo hace de ' + S.cfg.min + ' a ' + S.cfg.max + ' pases y la actuación dura como mínimo ' + durTexto(MIN_ACTUACION) + '. Cuando el grupo haya terminado todos sus pases, marca «Salida del grupo»: hasta entonces la tablet se queda en este turno.</p>';
+  h += '<p class="ayuda nota">Pulsa al empezar y al terminar cada pase. La hora la pone el sistema. Si te olvidaste de empezar o de parar, púlsalo ahora y usa «Corregir»: puedes cambiar la hora hasta ' + CORREGIR_MIN + ' minutos. Cada grupo hace de ' + S.cfg.min + ' a ' + S.cfg.max + ' pases y la actuación dura como mínimo ' + durTexto(MIN_ACTUACION) + '. Cuando el grupo haya terminado todos sus pases, marca «Salida del grupo»: hasta entonces la tablet se queda en este turno.</p>';
   h += gs.length ? '<ul class="grupos">' + gs.map(function(g){ return tarjetaGrupo(S.turno, g); }).join('') + '</ul>'
     : '<p class="vacio">Aquí aparece cada grupo cuando alguno de sus músicos tiene marcada la llegada en este turno.</p>';
   return h + '</section>';
@@ -466,6 +499,21 @@ async function marcarPase(t, g, paso, n, confirmar){
   pintar();
   if (pedirConfirmar && confirm(pedirConfirmar + '\n\nQuedará anotado en el informe.')) marcarPase(t, g, paso, n, true);
 }
+async function corregirPase(){
+  var C = S.corr; if (!C) return;
+  var x = (paseDe(C.t, C.g).p || [])[C.n - 1], k = 'p|' + C.t + '|' + C.g; if (!x || S.enCurso[k]) return;
+  var d = { fecha: S.fecha, turno: C.t, grupo: C.g, n: C.n };
+  if (C.i && C.i !== x.i) d.i = C.i; if (C.f && x.f && C.f !== x.f) d.f = C.f;
+  if (!d.i && !d.f){ S.corr = null; S.msg = null; pintar(); return; }
+  if (minutos(d.f || x.f || '05:59') <= minutos(d.i || x.i)){ S.msg = { texto: 'El pase tiene que terminar después de empezar.' }; pintar(); return; }
+  S.enCurso[k] = 1; S.msg = null; pintar();
+  try {
+    var j = await pedir('pasesCorregir', d);
+    S.pases[C.t] = S.pases[C.t] || {}; S.pases[C.t][j.grupo] = j.pase; anotarReciente({ k: 'p|' + C.t + '|' + j.grupo, tipo: 'pase', fecha: j.fecha || S.fecha, t: C.t, g: j.grupo, pase: j.pase });
+    S.corr = null; S.msg = { ok: 'Pase ' + C.n + ' de ' + C.g + ' corregido. Saldrá en el informe.' };
+  } catch (e){ fallo(e); }
+  delete S.enCurso[k]; pintar();
+}
 async function darOk(quien, form){
   var nombre = form.querySelector('[id^="n-"]').value.trim(), codigo = form.querySelector('[id^="c-"]').value.trim(), ti = form.querySelector('textarea'), incidencias = ti ? ti.value.trim() : '';
   if (!nombre || !codigo){ S.msg = { texto: 'Escribe el nombre y el código.' }; pintar(); return; }
@@ -490,7 +538,8 @@ document.addEventListener('submit', function(ev){
   else if (ev.target.dataset && ev.target.dataset.form === 'ok') darOk(ev.target.dataset.quien, ev.target);
 });
 document.addEventListener('change', function(ev){
-  var d = ev.target.dataset; if (!d || !d.grupo) return;
+  var d = ev.target.dataset; if (d && d.corr){ if (S.corr) S.corr[d.corr] = ev.target.value; ev.target.blur(); return; }
+  if (!d || !d.grupo) return;
   if (d.grupo === 'elegir'){ S.gSel[d.id] = ev.target.value; ev.target.blur(); }
   else if (d.grupo === 'cambiar') cambiarGrupo(d.id, ev.target.value);
 });
@@ -502,7 +551,11 @@ document.addEventListener('click', function(ev){
   else if (a === 'vista'){ S.vista = b.dataset.v; S.msg = null; pintar(); }
   else if (a === 'llego') llego(b.dataset.id);
   else if (a === 'quitar') quitar(b.dataset.id, b.dataset.n);
+  else if (a === 'corregir'){ S.corr = { t: b.dataset.t, g: b.dataset.g, n: +b.dataset.n }; S.msg = null; pintar(); }
+  else if (a === 'corr-no'){ S.corr = null; S.msg = null; pintar(); }
+  else if (a === 'corr-guardar') corregirPase();
   else if (a === 'pase'){
+    S.corr = null;
     var d = b.dataset;
     if (d.paso === 'salida'){
       var P = paseDe(d.t, d.g), np = (P.p || []).length, dur = duracionActuacion(P);
