@@ -153,10 +153,11 @@ main{ padding-top:16px; }
 <script>
 'use strict';
 var URL_SERVICIO = 'https://script.google.com/macros/s/AKfycbywMYu2_J6dUi_MiZAaruB3WB_lXxfnpD1hD5pFZezFcTP8RW66tNQUQgefVGL_8uGTgw/exec';
-var CLAVE_SESION = 'lnt-clientes-sesion', CLAVE_NOMBRE = 'lnt-clientes-nombre';
+var CLAVE_SESION = 'lnt-clientes-sesion', CLAVE_NOMBRE = 'lnt-clientes-nombre', CLAVE_APP = 'lnt-clientes-app';
+var ANDROID = /Android/i.test(navigator.userAgent);   // con los dos WhatsApp instalados, Android abre el que quiere: aquí se elige
 var SEC = ['Primero: hoy mismo','Llamaron y se quedaron sin mesa','Dejaron valoración','Reservaron y no vinieron','Gracias por venir'];
 var DIAS = ['domingo','lunes','martes','miércoles','jueves','viernes','sábado'], MESES = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
-var S = { token: '', dentro: false, msg: null, cargando: false, fecha: '', equipo: [], items: [], marcas: {}, por: '', curso: {}, pend: true };
+var S = { token: '', dentro: false, msg: null, cargando: false, fecha: '', equipo: [], items: [], marcas: {}, por: '', curso: {}, pend: true, app: 'com.whatsapp' };
 function esc(s){ return String(s).replace(/[&<>"']/g, function(c){ return { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]; }); }
 function guarda(k, v){ try { if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); } catch (e){} }
 function lee(k){ try { return localStorage.getItem(k) || ''; } catch (e){ return ''; } }
@@ -173,7 +174,10 @@ function vistaAcceso(){
     '<form id="f-acceso" autocomplete="off"><div class="fila"><label for="codigo">Código</label><input class="campo" id="codigo" type="password" autocomplete="one-time-code" maxlength="40" required></div>' +
     '<button class="btn" type="submit"' + (S.cargando ? ' disabled' : '') + '>' + (S.cargando ? 'Comprobando…' : 'Entrar') + '</button></form></section>';
 }
-function enlace(c){ return 'https://wa.me/' + String(c.w).replace(/\D/g, '') + '?text=' + encodeURIComponent(c.m); }
+function enlace(c){
+  var n = String(c.w).replace(/\D/g, ''), t = encodeURIComponent(c.m).replace(/'/g, '%27'), web = 'https://wa.me/' + n + '?text=' + t;
+  return ANDROID ? 'intent://send/?phone=' + n + '&text=' + t + '#Intent;scheme=whatsapp;package=' + S.app + ';S.browser_fallback_url=' + encodeURIComponent(web) + ';end' : web;
+}
 function tarjeta(c){
   var m = S.marcas[c.id], oc = S.curso[c.id], h = '<article class="cli' + (m ? ' hecho-cli' : '') + '"><h3>' + esc(c.n) + ' <small>' + esc(c.p) + ' pax · ' + esc(c.t) + '</small></h3>';
   if (c.q) h += '<p>' + esc(c.q) + '</p>';
@@ -186,6 +190,7 @@ function vistaLista(){
   var h = S.msg ? '<p class="msg ' + (S.msg.ok ? 'bien' : 'mal') + '" role="alert">' + esc(S.msg.t) + '</p>' : '';
   if (!n) return h + '<section class="caja"><h1>No hay lista</h1><p class="sub">La lista de cada día aparece aquí a partir de las 11:30.</p><button type="button" class="btn claro" data-act="recargar">Volver a mirar</button></section>';
   h += '<section class="caja"><label for="por">¿Quién eres?</label><select class="campo" id="por"><option value="">Elige tu nombre</option>' + S.equipo.map(function(x){ return '<option' + (x === S.por ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join('') + '</select>' +
+    (ANDROID ? '<label for="app-wa" style="margin-top:14px">¿Con qué WhatsApp escribes?</label><select class="campo" id="app-wa"><option value="com.whatsapp"' + (S.app === 'com.whatsapp' ? ' selected' : '') + '>WhatsApp normal</option><option value="com.whatsapp.w4b"' + (S.app === 'com.whatsapp.w4b' ? ' selected' : '') + '>WhatsApp Business</option></select>' : '') +
     '<p class="cuenta"><b>' + hechos + ' de ' + n + '</b> contactados</p>' +
     '<p class="ayuda">Usa el móvil del restaurante, no el tuyo. Pulsa «Abrir WhatsApp», lee el mensaje, envíalo y vuelve para marcar «Ya lo he enviado». Mira la disponibilidad antes de ofrecer mesa y no prometas descuentos. Pasa las quejas serias a Dirección.</p>' +
     '<button type="button" class="btn claro" data-act="ver">' + (S.pend ? 'Ver también los contactados' : 'Ver solo los que faltan') + '</button></section>';
@@ -215,7 +220,7 @@ async function marcar(id, hecho){
   delete S.curso[id]; pintar();
 }
 document.addEventListener('submit', function(ev){ ev.preventDefault(); if (ev.target.id === 'f-acceso'){ var c = document.getElementById('codigo').value.trim(); if (c) entrar(c); } });
-document.addEventListener('change', function(ev){ if (ev.target.id === 'por'){ S.por = ev.target.value; guarda(CLAVE_NOMBRE, S.por); S.msg = null; pintar(); } });
+document.addEventListener('change', function(ev){ if (ev.target.id === 'app-wa'){ S.app = ev.target.value; guarda(CLAVE_APP, S.app); pintar(); return; } if (ev.target.id === 'por'){ S.por = ev.target.value; guarda(CLAVE_NOMBRE, S.por); S.msg = null; pintar(); } });
 document.addEventListener('click', function(ev){
   var b = ev.target.closest && ev.target.closest('[data-act]'); if (!b) return; var a = b.dataset.act;
   if (a === 'hecho') marcar(b.dataset.id, true); else if (a === 'quitar') marcar(b.dataset.id, false);
@@ -223,7 +228,7 @@ document.addEventListener('click', function(ev){
   else if (a === 'recargar') cargar().catch(function(e){ S.msg = { t: e.message }; }).then(pintar);
 });
 (async function(){
-  S.por = lee(CLAVE_NOMBRE); S.token = lee(CLAVE_SESION);
+  S.por = lee(CLAVE_NOMBRE); if (lee(CLAVE_APP) === 'com.whatsapp.w4b') S.app = 'com.whatsapp.w4b'; S.token = lee(CLAVE_SESION);
   if (S.token){ S.cargando = true; pintar(); try { await cargar(); } catch (e){ if (e.codigo === 'SESION') fuera(''); else S.msg = { t: e.message }; } S.cargando = false; }
   pintar();
 })();
