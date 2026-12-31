@@ -145,6 +145,14 @@ main{ padding-top:16px; }
 .hecho-cli{ background:var(--sube-bg); border-color:var(--sube); }
 .pie-cli{ display:flex; justify-content:space-between; align-items:center; gap:10px; font-weight:700; color:var(--sube); font-size:16px; }
 .cuenta{ margin:12px 0 4px; font-size:18px; } .caja .btn.claro{ margin-top:12px; }
+.tabs{ display:flex; gap:10px; margin:0 0 14px; }
+.tabs button{ flex:1; min-height:56px; border:2px solid var(--tinta); border-radius:10px; background:var(--blanco); font-weight:700; font-size:18px; padding:6px 10px; line-height:1.2; position:relative; }
+.tabs button[aria-pressed="true"]{ background:var(--tinta); color:var(--amarillo); }
+.tabs .num{ display:inline-block; min-width:26px; margin-left:6px; padding:1px 7px; border-radius:13px; background:var(--ladrillo); color:#fff; font-size:15px; }
+.tipo{ display:inline-block; font-size:13px; font-weight:700; text-transform:uppercase; letter-spacing:.04em; padding:2px 8px; border-radius:6px; background:var(--amarillo-claro); border:1px solid var(--amarillo-borde); margin-bottom:6px; }
+.tipo.urg{ background:var(--baja-bg); border-color:var(--baja); color:var(--baja); }
+.acc{ display:flex; gap:10px; flex-wrap:wrap; } .acc > *{ flex:1 1 160px; margin:0 0 8px; }
+.nuevo{ outline:4px solid var(--ladrillo); outline-offset:2px; }
 </style>
 </head>
 <body>
@@ -157,7 +165,9 @@ var CLAVE_SESION = 'lnt-clientes-sesion', CLAVE_NOMBRE = 'lnt-clientes-nombre', 
 var ANDROID = /Android/i.test(navigator.userAgent);   // con los dos WhatsApp instalados, Android abre el que quiere: aquí se elige
 var SEC = ['Primero: hoy mismo','Llamaron y se quedaron sin mesa','Dejaron valoración','Reservaron y no vinieron','Gracias por venir'];
 var DIAS = ['domingo','lunes','martes','miércoles','jueves','viernes','sábado'], MESES = ['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
-var S = { token: '', dentro: false, msg: null, cargando: false, fecha: '', equipo: [], items: [], marcas: {}, por: '', curso: {}, pend: true, app: 'com.whatsapp' };
+var TIPOS = { tarj: ['No completó la tarjeta', 1], pend: ['Pendiente de confirmar', 1], llam: ['Llamada sin atender', 1], tarde: ['No ha llegado', 0], canc: ['Cancelación: mesa libre', 0], val: ['Valoración baja', 0] };
+var CLAVE_TAB = 'lnt-clientes-tab', CADA = 60000;
+var S = { tab: 'ahora', ah: { fecha: '', act: '', items: [], marcas: {} }, ahCurso: {}, vistos: null, nuevos: {}, token: '', dentro: false, msg: null, cargando: false, fecha: '', equipo: [], items: [], marcas: {}, por: '', curso: {}, pend: true, app: 'com.whatsapp' };
 function esc(s){ return String(s).replace(/[&<>"']/g, function(c){ return { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]; }); }
 function guarda(k, v){ try { if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); } catch (e){} }
 function lee(k){ try { return localStorage.getItem(k) || ''; } catch (e){ return ''; } }
@@ -185,6 +195,41 @@ function tarjeta(c){
   return h + '<p class="texto">' + esc(c.m) + '</p><a class="btn wa" href="' + esc(enlace(c)) + '" rel="noopener"' + (matchMedia('(pointer:fine)').matches ? ' target="_blank"' : '') + '>Abrir WhatsApp</a>' +
     '<button type="button" class="btn claro" data-act="hecho" data-id="' + esc(c.id) + '"' + (oc ? ' disabled' : '') + '>' + (oc ? 'Guardando…' : 'Ya lo he enviado') + '</button></article>';
 }
+function pita(){
+  try { var C = window.AudioContext || window.webkitAudioContext; if (!C) return; var c = S.audio || (S.audio = new C()); if (c.state === 'suspended') c.resume();
+    [0, 0.35, 0.7].forEach(function(t){ var o = c.createOscillator(), g = c.createGain(); o.frequency.value = 880; o.connect(g); g.connect(c.destination); g.gain.setValueAtTime(0.0001, c.currentTime + t); g.gain.exponentialRampToValueAtTime(0.4, c.currentTime + t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + t + 0.25); o.start(c.currentTime + t); o.stop(c.currentTime + t + 0.3); });
+  } catch (e){}
+  try { if (navigator.vibrate) navigator.vibrate([300, 150, 300]); } catch (e){}
+}
+function pendAhora(){ return S.ah.items.filter(function(c){ return !S.ah.marcas[c.id]; }); }
+function tarjetaAhora(c){
+  var m = S.ah.marcas[c.id], oc = S.ahCurso[c.id], ti = TIPOS[c.k] || [c.k, 0], tel = String(c.w || '').replace(/\D/g, '');
+  var h = '<article class="cli' + (m ? ' hecho-cli' : '') + (S.nuevos[c.id] && !m ? ' nuevo' : '') + '"><span class="tipo' + (ti[1] ? ' urg' : '') + '">' + esc(ti[0]) + (c.h ? ' · ' + esc(c.h) : '') + '</span>' +
+    '<h3>' + esc(c.n) + ' <small>' + esc(c.p) + ' pax' + (c.r ? ' · reserva ' + esc(c.r) : '') + (c.t ? ' · ' + esc(c.t) : '') + '</small></h3>';
+  if (c.q) h += '<p>' + esc(c.q) + '</p>';
+  if (m) return h + '<div class="pie-cli"><span>✓ Resuelto por ' + esc(m.por) + ' a las ' + esc(m.h) + '</span><button type="button" class="btn chico" data-act="aquitar" data-id="' + esc(c.id) + '"' + (oc ? ' disabled' : '') + '>Deshacer</button></div></article>';
+  if (c.m) h += '<p class="texto">' + esc(c.m) + '</p>';
+  h += '<div class="acc">' + (tel ? '<a class="btn claro wa" href="tel:+' + esc(tel) + '">Llamar</a>' : '') + (c.m && tel ? '<a class="btn claro wa" href="' + esc(enlace(c)) + '" rel="noopener"' + (matchMedia('(pointer:fine)').matches ? ' target="_blank"' : '') + '>Abrir WhatsApp</a>' : '') + '</div>';
+  return h + '<button type="button" class="btn" data-act="ahecho" data-id="' + esc(c.id) + '"' + (oc ? ' disabled' : '') + '>' + (oc ? 'Guardando…' : 'Resuelto') + '</button></article>';
+}
+function vistaAhora(){
+  var h = S.msg ? '<p class="msg ' + (S.msg.ok ? 'bien' : 'mal') + '" role="alert">' + esc(S.msg.t) + '</p>' : '', pe = pendAhora(), l = S.ah.items;
+  h += '<section class="caja"><label for="por">¿Quién eres?</label><select class="campo" id="por"><option value="">Elige tu nombre</option>' + S.equipo.map(function(x){ return '<option' + (x === S.por ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join('') + '</select>' +
+    '<p class="cuenta"><b>' + pe.length + '</b> ' + (pe.length === 1 ? 'aviso por resolver' : 'avisos por resolver') + '</p>' +
+    '<p class="ayuda">Claude revisa CoverManager cada hora de 12:00 a 00:00' + (S.ah.act ? ' (última revisión: ' + esc(S.ah.act) + ')' : '') + '. Deja esta pestaña abierta: se actualiza sola cada minuto y suena cuando llega algo nuevo. Confirma o llama, y marca «Resuelto». Usa el teléfono del restaurante.</p>' +
+    '<button type="button" class="btn claro" data-act="recargar">Actualizar ahora</button></section>';
+  if (!l.length) return h + '<p class="vacio">Sin avisos por ahora.</p>';
+  var orden = function(a, b){ return (TIPOS[b.k] ? TIPOS[b.k][1] : 0) - (TIPOS[a.k] ? TIPOS[a.k][1] : 0) || String(b.h).localeCompare(String(a.h)); };
+  h += pe.length ? pe.slice().sort(orden).map(tarjetaAhora).join('') : '<p class="vacio">Todo resuelto. 👍</p>';
+  var r = l.filter(function(c){ return S.ah.marcas[c.id]; });
+  if (r.length) h += '<details><summary>Resueltos hoy (' + r.length + ')</summary>' + r.map(tarjetaAhora).join('') + '</details>';
+  return h + '<p class="pie"><button type="button" class="btn claro" data-act="salir">Salir</button></p>';
+}
+function pestanas(){
+  var n = pendAhora().length;
+  return '<div class="tabs" role="group" aria-label="Vista"><button type="button" data-act="tab" data-tab="ahora" aria-pressed="' + (S.tab === 'ahora') + '">Ahora' + (n ? '<span class="num">' + n + '</span>' : '') + '</button>' +
+    '<button type="button" data-act="tab" data-tab="ayer" aria-pressed="' + (S.tab === 'ayer') + '">Clientes de ayer</button></div>';
+}
 function vistaLista(){
   var n = S.items.length, hechos = S.items.filter(function(c){ return S.marcas[c.id]; }).length;
   var h = S.msg ? '<p class="msg ' + (S.msg.ok ? 'bien' : 'mal') + '" role="alert">' + esc(S.msg.t) + '</p>' : '';
@@ -201,11 +246,31 @@ function vistaLista(){
   return h + '<p class="pie"><button type="button" class="btn claro" data-act="salir">Salir</button></p>';
 }
 function pintar(){
-  document.getElementById('app').innerHTML = S.dentro ? vistaLista() : vistaAcceso();
-  document.getElementById('quien').textContent = S.dentro && S.fecha ? 'Reservas del ' + fechaLarga(S.fecha) : 'Acceso con tu código';
+  document.getElementById('app').innerHTML = S.dentro ? pestanas() + (S.tab === 'ahora' ? vistaAhora() : vistaLista()) : vistaAcceso();
+  var q = document.getElementById('quien'); if (q) q.textContent = !S.dentro ? 'Acceso con tu código' : S.tab === 'ahora' ? 'Avisos de hoy' : S.fecha ? 'Reservas del ' + fechaLarga(S.fecha) : '';
+  var n = S.dentro ? pendAhora().length : 0; document.title = (n ? '(' + n + ') ' : '') + 'Clientes a contactar · La Negra Tomasa de Sol';
 }
 function fuera(t){ S.token = ''; S.dentro = false; S.items = []; S.marcas = {}; guarda(CLAVE_SESION, ''); S.msg = t ? { t: t } : null; }
-async function cargar(){ var j = await pedir('clientesLeer'); S.fecha = j.fecha; S.equipo = j.equipo || []; S.items = j.items || []; S.marcas = j.marcas || {}; S.dentro = true; }
+async function cargarAhora(){
+  var j = await pedir('ahoraLeer'); S.ah = { fecha: j.fecha, act: j.act || '', items: j.items || [], marcas: j.marcas || {} };
+  var ids = S.ah.items.filter(function(c){ return !S.ah.marcas[c.id]; }).map(function(c){ return S.ah.fecha + c.id; });
+  if (S.vistos){ var nu = ids.filter(function(k){ return !S.vistos[k]; }); if (nu.length){ nu.forEach(function(k){ S.nuevos[k.slice(S.ah.fecha.length)] = 1; }); pita(); } }
+  S.vistos = S.vistos || {}; ids.forEach(function(k){ S.vistos[k] = 1; });
+}
+async function cargar(){ var j = await pedir('clientesLeer'); S.fecha = j.fecha; S.equipo = j.equipo || []; S.items = j.items || []; S.marcas = j.marcas || {}; S.dentro = true; try { await cargarAhora(); } catch (e){ if (e.codigo === 'SESION') throw e; } }
+async function sondeo(){
+  if (!S.dentro || S.cargando || Object.keys(S.ahCurso).length || document.hidden) return;
+  try { await cargarAhora(); pintar(); } catch (e){ if (e.codigo === 'SESION'){ fuera('Tu acceso ha caducado. Escribe tu código otra vez.'); pintar(); } }
+}
+setInterval(sondeo, CADA); document.addEventListener('visibilitychange', function(){ if (!document.hidden) sondeo(); });
+async function marcarAhora(id, hecho){
+  if (S.ahCurso[id]) return;
+  if (!S.por){ S.msg = { t: 'Elige primero tu nombre.' }; pintar(); window.scrollTo(0, 0); document.getElementById('por').focus(); return; }
+  S.ahCurso[id] = 1; S.msg = null; delete S.nuevos[id]; pintar();
+  try { var j = await pedir('ahoraMarcar', { fecha: S.ah.fecha, id: id, por: S.por, hecho: hecho }); S.ah.marcas = j.marcas || {}; }
+  catch (e){ if (e.codigo === 'SESION') fuera('Tu acceso ha caducado. Escribe tu código otra vez.'); else { S.msg = { t: e.message }; window.scrollTo(0, 0); } }
+  delete S.ahCurso[id]; pintar();
+}
 async function entrar(c){
   S.cargando = true; S.msg = null; pintar();
   try { var j = await pedir('hostess', { codigo: c }); S.token = j.token; guarda(CLAVE_SESION, j.token); await cargar(); } catch (e){ fuera(e.message); }
@@ -223,11 +288,15 @@ document.addEventListener('submit', function(ev){ ev.preventDefault(); if (ev.ta
 document.addEventListener('change', function(ev){ if (ev.target.id === 'app-wa'){ S.app = ev.target.value; guarda(CLAVE_APP, S.app); pintar(); return; } if (ev.target.id === 'por'){ S.por = ev.target.value; guarda(CLAVE_NOMBRE, S.por); S.msg = null; pintar(); } });
 document.addEventListener('click', function(ev){
   var b = ev.target.closest && ev.target.closest('[data-act]'); if (!b) return; var a = b.dataset.act;
-  if (a === 'hecho') marcar(b.dataset.id, true); else if (a === 'quitar') marcar(b.dataset.id, false);
+  if (S.audio && S.audio.state === 'suspended') S.audio.resume();
+  if (a === 'tab'){ S.tab = b.dataset.tab; guarda(CLAVE_TAB, S.tab); S.msg = null; pintar(); window.scrollTo(0, 0); return; }
+  if (a === 'ahecho') marcarAhora(b.dataset.id, true); else if (a === 'aquitar') marcarAhora(b.dataset.id, false);
+  else if (a === 'hecho') marcar(b.dataset.id, true); else if (a === 'quitar') marcar(b.dataset.id, false);
   else if (a === 'ver'){ S.pend = !S.pend; pintar(); } else if (a === 'salir'){ fuera(''); pintar(); }
   else if (a === 'recargar') cargar().catch(function(e){ S.msg = { t: e.message }; }).then(pintar);
 });
 (async function(){
+  if (lee(CLAVE_TAB) === 'ayer') S.tab = 'ayer';
   S.por = lee(CLAVE_NOMBRE); if (lee(CLAVE_APP) === 'com.whatsapp.w4b') S.app = 'com.whatsapp.w4b'; S.token = lee(CLAVE_SESION);
   if (S.token){ S.cargando = true; pintar(); try { await cargar(); } catch (e){ if (e.codigo === 'SESION') fuera(''); else S.msg = { t: e.message }; } S.cargando = false; }
   pintar();
