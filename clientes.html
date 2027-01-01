@@ -241,7 +241,7 @@ function vistaLista(){
   h += '<section class="caja"><label for="por">¿Quién eres?</label><select class="campo" id="por"><option value="">Elige tu nombre</option>' + S.equipo.map(function(x){ return '<option' + (x === S.por ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join('') + '</select>' +
     (ANDROID ? '<label for="app-wa" style="margin-top:14px">¿Con qué WhatsApp escribes?</label><select class="campo" id="app-wa"><option value="com.whatsapp"' + (S.app === 'com.whatsapp' ? ' selected' : '') + '>WhatsApp normal</option><option value="com.whatsapp.w4b"' + (S.app === 'com.whatsapp.w4b' ? ' selected' : '') + '>WhatsApp Business</option></select>' : '') +
     '<p class="cuenta"><b>' + hechos + ' de ' + n + '</b> contactados</p>' +
-    '<p class="ayuda">Usa el móvil del restaurante, no el tuyo. Pulsa «Abrir WhatsApp», lee el mensaje, envíalo y vuelve para marcar «Ya lo he enviado». Mira la disponibilidad antes de ofrecer mesa y no prometas descuentos ni regalos: el mojito es solo para quien lleva el distintivo verde 🍹. Pasa las quejas serias a Dirección.</p>' +
+    '<p class="ayuda">Usa el móvil del restaurante, no el tuyo. Pulsa «Abrir WhatsApp», lee el mensaje, envíalo y vuelve para marcar «Ya lo he enviado». Mira la disponibilidad antes de ofrecer mesa y no prometas descuentos. Pasa las quejas serias a Dirección.</p>' +
     '<button type="button" class="btn claro" data-act="ver">' + (S.pend ? 'Ver también los contactados' : 'Ver solo los que faltan') + '</button></section>';
   SEC.forEach(function(t, i){
     var l = S.items.filter(function(c){ return +c.s === i + 1; }), f = l.filter(function(c){ return !S.pend || !S.marcas[c.id]; });
