@@ -150,6 +150,8 @@ main{ padding-top:16px; }
 .tabs button[aria-pressed="true"]{ background:var(--tinta); color:var(--amarillo); }
 .tabs .num{ display:inline-block; min-width:26px; margin-left:6px; padding:1px 7px; border-radius:13px; background:var(--ladrillo); color:#fff; font-size:15px; }
 .tipo{ display:inline-block; font-size:13px; font-weight:700; text-transform:uppercase; letter-spacing:.04em; padding:2px 8px; border-radius:6px; background:var(--amarillo-claro); border:1px solid var(--amarillo-borde); margin-bottom:6px; }
+.cli .gasto{ font-weight:700; margin:0 0 8px; }
+.tipo.regalo{ background:#1f7a3d; border-color:#1f7a3d; color:#fff; text-transform:none; font-size:15px; }
 .tipo.urg{ background:var(--baja-bg); border-color:var(--baja); color:var(--baja); }
 .acc{ display:flex; gap:10px; flex-wrap:wrap; } .acc > *{ flex:1 1 160px; margin:0 0 8px; }
 .nuevo{ outline:4px solid var(--ladrillo); outline-offset:2px; }
@@ -190,6 +192,8 @@ function enlace(c){
 }
 function tarjeta(c){
   var m = S.marcas[c.id], oc = S.curso[c.id], h = '<article class="cli' + (m ? ' hecho-cli' : '') + '"><h3>' + esc(c.n) + ' <small>' + esc(c.p) + ' pax · ' + esc(c.t) + '</small></h3>';
+  if (c.g) h += '<span class="tipo regalo">🍹 Regalo: mojito en su próxima visita · ' + esc(c.g) + '</span>';   // g = código del mojito (consumo de más de 30 € por persona)
+  if (c.e) h += '<p class="gasto">' + esc(c.e) + '</p>';   // e = venta de la mesa en Ágora
   if (c.q) h += '<p>' + esc(c.q) + '</p>';
   if (m) return h + '<div class="pie-cli"><span>✓ Contactado por ' + esc(m.por) + ' a las ' + esc(m.h) + '</span><button type="button" class="btn chico" data-act="quitar" data-id="' + esc(c.id) + '"' + (oc ? ' disabled' : '') + '>Deshacer</button></div></article>';
   return h + '<p class="texto">' + esc(c.m) + '</p><a class="btn wa" href="' + esc(enlace(c)) + '" rel="noopener"' + (matchMedia('(pointer:fine)').matches ? ' target="_blank"' : '') + '>Abrir WhatsApp</a>' +
@@ -237,7 +241,7 @@ function vistaLista(){
   h += '<section class="caja"><label for="por">¿Quién eres?</label><select class="campo" id="por"><option value="">Elige tu nombre</option>' + S.equipo.map(function(x){ return '<option' + (x === S.por ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join('') + '</select>' +
     (ANDROID ? '<label for="app-wa" style="margin-top:14px">¿Con qué WhatsApp escribes?</label><select class="campo" id="app-wa"><option value="com.whatsapp"' + (S.app === 'com.whatsapp' ? ' selected' : '') + '>WhatsApp normal</option><option value="com.whatsapp.w4b"' + (S.app === 'com.whatsapp.w4b' ? ' selected' : '') + '>WhatsApp Business</option></select>' : '') +
     '<p class="cuenta"><b>' + hechos + ' de ' + n + '</b> contactados</p>' +
-    '<p class="ayuda">Usa el móvil del restaurante, no el tuyo. Pulsa «Abrir WhatsApp», lee el mensaje, envíalo y vuelve para marcar «Ya lo he enviado». Mira la disponibilidad antes de ofrecer mesa y no prometas descuentos. Pasa las quejas serias a Dirección.</p>' +
+    '<p class="ayuda">Usa el móvil del restaurante, no el tuyo. Pulsa «Abrir WhatsApp», lee el mensaje, envíalo y vuelve para marcar «Ya lo he enviado». Mira la disponibilidad antes de ofrecer mesa y no prometas descuentos ni regalos: el mojito es solo para quien lleva el distintivo verde 🍹. Pasa las quejas serias a Dirección.</p>' +
     '<button type="button" class="btn claro" data-act="ver">' + (S.pend ? 'Ver también los contactados' : 'Ver solo los que faltan') + '</button></section>';
   SEC.forEach(function(t, i){
     var l = S.items.filter(function(c){ return +c.s === i + 1; }), f = l.filter(function(c){ return !S.pend || !S.marcas[c.id]; });
